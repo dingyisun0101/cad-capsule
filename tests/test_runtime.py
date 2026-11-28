@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -120,12 +121,21 @@ class RuntimeTests(unittest.TestCase):
         applications = self.home / ".local/share/applications"
         applications.mkdir(parents=True)
         for desktop in (ROOT / "container").glob("*.desktop"):
-            shutil.copyfile(desktop, applications / desktop.name)
+            # xdg-mime requires the Exec binary to exist. Container entry points
+            # are absent on a source-test host; no application is executed here.
+            content = desktop.read_text()
+            for name in ("capsule-browser", "capsule-callback"):
+                content = content.replace(f"/usr/local/bin/{name}", sys.executable)
+            (applications / desktop.name).write_text(content)
         runtime.register()
+        empty = self.home / "empty-system-config"
+        empty.mkdir()
         environment = os.environ | {
             "XDG_CONFIG_HOME": str(self.home / ".config"),
             "XDG_DATA_HOME": str(self.home / ".local/share"),
             "XDG_CURRENT_DESKTOP": "X-Generic",
+            "XDG_CONFIG_DIRS": str(empty),
+            "XDG_DATA_DIRS": str(empty),
         }
         for scheme, expected in (("adskidmgr", "capsule-callback.desktop"), ("https", "capsule-browser.desktop")):
             result = subprocess.run(["xdg-mime", "query", "default", f"x-scheme-handler/{scheme}"],

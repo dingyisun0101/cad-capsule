@@ -40,4 +40,9 @@ jobs:
           printf 'Callback handler: %s\nBrowser handler: %s\n' "$callback_handler" "$browser_handler"
           test "$callback_handler" = capsule-callback.desktop
           test "$browser_handler" = capsule-browser.desktop
+          # A downloader child must survive its bootstrap command returning.
+          docker exec capsule-session-test python3 -c \
+            'import pathlib, subprocess; p = subprocess.Popen(["sleep", "60"]); pathlib.Path("/home/capsule/child.pid").write_text(str(p.pid))'
+          docker exec capsule-session-test python3 -c \
+            'import os, pathlib; os.kill(int(pathlib.Path("/home/capsule/child.pid").read_text()), 0)'
       # Deliberately no image push, release upload, or runtime-state artifacts.
