@@ -131,7 +131,8 @@ def prepare_components(wine_root=None):
 
 def prefix_ready():
     marker = prefix() / ".cad-capsule-initialized"
-    return marker.is_file() and marker.read_text() == "1\n" and (prefix() / "system.reg").is_file()
+    # The running Wine server may not have flushed registry hives to disk yet.
+    return marker.is_file() and marker.read_text() == "1\n"
 
 
 def initialize():

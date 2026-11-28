@@ -93,6 +93,12 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(wine.call_args_list[0].args, ("wineboot", "--update"))
         self.assertTrue(runtime.prefix_ready())
 
+    def test_completed_prefix_does_not_wait_for_registry_autosave(self):
+        with patch.object(runtime, "prepare_components"), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)):
+            runtime.initialize()
+        self.assertFalse((self.prefix / "system.reg").exists())
+        self.assertTrue(runtime.prefix_ready())
+
     def test_callback_preserves_complete_uri_and_prefix_without_a_shell(self):
         self.initialized()
         uri = "adskidmgr:/login?code=EXAMPLE&state=a%26b%3D%25;$(echo+example)"
