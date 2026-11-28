@@ -1,0 +1,9 @@
+# Build from an explicit source allowlist, never from local application state.
+**
+!Containerfile
+!container/
+!container/runtime.py
+!container/session.sh
+!container/capsule-browser.desktop
+!container/capsule-callback.desktop
+!LICENSE

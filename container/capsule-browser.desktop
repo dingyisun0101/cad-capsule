@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Cad Capsule Browser
+Exec=/usr/local/bin/capsule-browser %u
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/http;x-scheme-handler/https;

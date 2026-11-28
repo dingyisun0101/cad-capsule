@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Original container-side launch and installation glue; no vendor code."""
+import argparse
+import configparser
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+from urllib.parse import urlsplit
+
+
+CALLBACK_KEY = r"HKCR\adskidmgr\shell\open\command"
+
+
+def home():
+    return Path(os.environ["HOME"])
+
+
+def prefix():
+    return Path(os.environ["WINEPREFIX"])
+
+
+def state_dir():
+    result = home() / ".local/state/cad-capsule"
+    result.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return result
+
+
+def wine(*arguments, capture=False, cwd=None):
+    environment = os.environ.copy()
+    environment["WINEPREFIX"] = str(prefix())
+    return subprocess.run(
+        ["wine", *map(str, arguments)], env=environment, cwd=cwd,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.DEVNULL if capture else None,
+        check=False,
+    )
+
+
+def register():
+    config = configparser.ConfigParser(interpolation=None)
+    path = home() / ".config/mimeapps.list"
+    if path.exists():
+        config.read(path)
+    if not config.has_section("Default Applications"):
+        config.add_section("Default Applications")
+    for scheme in ("http", "https", "adskidmgr"):
+        config["Default Applications"][f"x-scheme-handler/{scheme}"] = (
+            "capsule-callback.desktop;" if scheme == "adskidmgr"
+            else "capsule-browser.desktop;"
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as stream:
+        config.write(stream)
+
+
+def initialize():
+    prefix().mkdir(parents=True, exist_ok=True)
+    if not (prefix() / "system.reg").exists():
+        if wine("wineboot", "--init").returncode:
+            raise ValueError("Wine initialization failed; the prefix was retained.")
+    for arguments in (
+        ("reg", "add", r"HKCU\Software\Wine", "/v", "Version", "/d", "win10", "/f"),
+        ("reg", "add", r"HKCU\Software\Wine\WineBrowser", "/v", "Browsers",
+         "/d", "/usr/local/bin/capsule-browser", "/f"),
+    ):
+        if wine(*arguments, capture=True).returncode:
+            raise ValueError("Wine browser configuration failed.")
+    register()
+
+
+def validate_url(value, schemes):
+    if not value or len(value) > 32768 or any(ord(c) < 32 for c in value):
+        raise ValueError("Rejected malformed URL.")
+    parsed = urlsplit(value)
+    if parsed.scheme.lower() not in schemes:
+        raise ValueError("Rejected unsupported URL scheme.")
+    if parsed.scheme.lower() in {"http", "https"} and not parsed.hostname:
+        raise ValueError("Rejected URL without a hostname.")
+    return value  # Never decode or reconstruct an OAuth callback.
+
+
+def callback_registered():
+    return wine("reg", "query", CALLBACK_KEY, "/ve", capture=True).returncode == 0
+
+
+def callback(value):
+    value = validate_url(value, {"adskidmgr"})
+    if not (prefix() / "system.reg").is_file() or not callback_registered():
+        raise ValueError("No Autodesk callback registration in this Wine prefix. Finish installation first.")
+    # ShellExecute uses the installed Windows protocol command and its arguments.
+    # In particular, do not guess Identity Manager's command-line syntax.
+    if wine("start", value, capture=True).returncode:
+        raise ValueError("The installed Windows callback handler failed.")
+
+
+def browser(value):
+    value = validate_url(value, {"https", "http"})
+    profile = home() / ".local/share/cad-capsule/browser"
+    profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # The private D-Bus and profile keep remoting within this container.
+    os.execvp("firefox", ["firefox", "--profile", str(profile), "--new-window", value])
+
+
+def checked_input(value, suffix):
+    path = Path(value).resolve(strict=True)
+    if not path.is_relative_to(Path("/installers")) or not path.is_file():
+        raise ValueError("Input must be a regular file in the read-only /installers mount.")
+    if not path.name.lower().endswith(suffix):
+        raise ValueError("Unexpected input file type.")
+    return path
+
+
+def install(value, arguments):
+    path = checked_input(value, ".exe")
+    with path.open("rb") as stream:
+        if stream.read(2) != b"MZ":
+            raise ValueError("Installer does not have a Windows executable header.")
+    initialize()
+    if arguments[:1] == ["--"]:
+        arguments = arguments[1:]
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    record = {
+        "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "sha256": digest,
+        "state": "bootstrap-running",
+    }
+    record_path = state_dir() / "installation.json"
+    record_path.write_text(json.dumps(record, indent=2) + "\n")
+    print("Running the Windows installer in the persistent Wine prefix.", flush=True)
+    print("The session stays alive when the bootstrapper exits. Check the installer GUI and status.", flush=True)
+    result = wine(path, *arguments, cwd=str(home()))
+    record.update(state="bootstrap-exited", bootstrap_exit_code=result.returncode)
+    record_path.write_text(json.dumps(record, indent=2) + "\n")
+    print("Bootstrapper exited. This does not confirm that installation completed.")
+    return result.returncode
+
+
+def launch_candidates():
+    """Require adjacent core files; ignore incomplete downloads and cached EXEs."""
+    candidates = []
+    for path in prefix().glob("drive_c/users/*/AppData/Local/Autodesk/webdeploy/production/*/FusionLauncher.exe"):
+        if (path.parent / "Fusion360.exe").is_file() and path.with_suffix(".exe.ini").is_file():
+            candidates.append(path)
+    return sorted(candidates)
+
+
+def shortcuts():
+    result = []
+    for path in prefix().glob("drive_c/users/*/**/*.lnk"):
+        if path.stem.casefold() in {"autodesk fusion", "autodesk fusion 360", "fusion 360", "fusion"}:
+            result.append(path)
+    return sorted(result, key=lambda path: path.stat().st_mtime, reverse=True)
+
+
+def launch(override=None):
+    if override:
+        path = Path(override).resolve(strict=True)
+        if not path.is_relative_to(prefix().resolve()) or path.suffix.lower() not in {".exe", ".lnk"}:
+            raise ValueError("Launcher must be an EXE or shortcut inside the Wine prefix.")
+    else:
+        links = shortcuts()
+        candidates = launch_candidates()
+        if links:
+            path = links[0]
+        elif len(candidates) == 1:
+            path = candidates[0]
+        elif len(candidates) > 1:
+            raise ValueError("Multiple installed versions found. Use status, then launch --launcher PATH.")
+        else:
+            raise ValueError("No installed launcher found. Complete the Windows installation first.")
+    arguments = ("start", "/unix", str(path)) if path.suffix.lower() == ".lnk" else (str(path),)
+    return wine(*arguments, cwd=str(path.parent)).returncode
+
+
+def install_dxvk(value):
+    path = checked_input(value, ".tar.gz")
+    if not (prefix() / "system.reg").exists():
+        raise ValueError("Initialize Wine with the installer before adding DXVK.")
+    payloads = {}
+    with tarfile.open(path, "r:gz") as archive:
+        for member in archive.getmembers():
+            pieces = Path(member.name).parts
+            if len(pieces) != 3 or pieces[1] not in {"x32", "x64"} or pieces[2] not in {"d3d11.dll", "dxgi.dll"}:
+                continue
+            key = (pieces[1], pieces[2])
+            if key in payloads or not member.isfile() or member.size > 64 * 1024 * 1024:
+                raise ValueError("Unexpected DXVK archive layout.")
+            with archive.extractfile(member) as source:
+                data = source.read()
+            if not data.startswith(b"MZ"):
+                raise ValueError("DXVK DLL has no Windows executable header.")
+            payloads[key] = data
+    if len(payloads) != 4:
+        raise ValueError("Expected x32 and x64 d3d11.dll and dxgi.dll in an upstream DXVK archive.")
+    for (architecture, name), data in payloads.items():
+        destination = prefix() / "drive_c/windows" / ("system32" if architecture == "x64" else "syswow64") / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.is_symlink():
+            destination.unlink()  # Do not follow a Wine builtin DLL symlink.
+        destination.write_bytes(data)
+    for name in ("d3d11", "dxgi"):
+        if wine("reg", "add", r"HKCU\Software\Wine\DllOverrides", "/v", name,
+                "/d", "native,builtin", "/f", capture=True).returncode:
+            raise ValueError("Could not configure DXVK overrides.")
+    (state_dir() / "dxvk.json").write_text(json.dumps({"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}) + "\n")
+    print("DXVK D3D11 DLLs installed. Verify GPU rendering separately.")
+
+
+def status():
+    record = state_dir() / "installation.json"
+    result = {
+        "prefix_initialized": (prefix() / "system.reg").exists(),
+        "bootstrap": json.loads(record.read_text()) if record.exists() else None,
+        "launchers": list(map(str, launch_candidates())),
+        "shortcuts": list(map(str, shortcuts())),
+        "streamer_logs": list(map(str, prefix().glob("drive_c/users/*/AppData/Local/Autodesk/autodesk.webdeploy.streamer.log"))),
+        "callback_registered": callback_registered() if (prefix() / "system.reg").exists() else False,
+        "installation_verified": False,
+        "note": "Bootstrap exit and file presence are not installation or login verification.",
+    }
+    print(json.dumps(result, indent=2))
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("register", "status"):
+        sub.add_parser(name)
+    for name in ("browser", "callback", "dxvk"):
+        sub.add_parser(name).add_argument("value")
+    install_parser = sub.add_parser("install")
+    install_parser.add_argument("installer")
+    install_parser.add_argument("arguments", nargs=argparse.REMAINDER)
+    sub.add_parser("launch").add_argument("--launcher")
+    args = parser.parse_args(arguments)
+    try:
+        if args.command == "register":
+            register()
+        elif args.command == "status":
+            status()
+        elif args.command == "install":
+            return install(args.installer, args.arguments)
+        elif args.command == "launch":
+            return launch(args.launcher)
+        elif args.command == "dxvk":
+            install_dxvk(args.value)
+        elif args.command == "callback":
+            callback(args.value)
+        elif args.command == "browser":
+            browser(args.value)
+        return 0
+    except (OSError, ValueError, tarfile.TarError):
+        # An exception's representation can contain an OAuth URL or a secret.
+        print("Operation failed; check installation status, input paths, and the command documentation. Callback URLs are not logged.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    command = {"capsule-browser": "browser", "capsule-callback": "callback"}.get(Path(sys.argv[0]).name)
+    sys.exit(main(([command] + sys.argv[1:]) if command else None))

@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: MIT
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("runtime", ROOT / "container/runtime.py")
+runtime = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(runtime)
+
+
+class RuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.prefix = self.home / "prefix"
+        self.prefix.mkdir()
+        self.environment = patch.dict(os.environ, {"HOME": str(self.home), "WINEPREFIX": str(self.prefix)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+
+    def initialized(self):
+        (self.prefix / "system.reg").write_text("test registry fixture")
+
+    def product(self, version):
+        folder = self.prefix / "drive_c/users/capsule/AppData/Local/Autodesk/webdeploy/production" / version
+        folder.mkdir(parents=True)
+        for name in ("FusionLauncher.exe", "FusionLauncher.exe.ini", "Fusion360.exe"):
+            (folder / name).write_text("test fixture, not vendor content")
+        return folder / "FusionLauncher.exe"
+
+    def test_callback_preserves_complete_uri_and_prefix_without_a_shell(self):
+        self.initialized()
+        uri = "adskidmgr:/login?code=EXAMPLE&state=a%26b%3D%25;$(echo+example)"
+        with patch.object(runtime.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            runtime.callback(uri)
+        self.assertEqual(run.call_args.args[0], ["wine", "start", uri])
+        self.assertEqual(run.call_args.kwargs["env"]["WINEPREFIX"], str(self.prefix))
+        self.assertNotIn("shell", run.call_args.kwargs)
+
+    def test_single_and_double_slash_callback_forms_are_preserved(self):
+        for uri in ("adskidmgr:/login?code=EXAMPLE", "adskidmgr://login?code=EXAMPLE"):
+            self.assertEqual(runtime.validate_url(uri, {"adskidmgr"}), uri)
+
+    def test_callback_requires_registration_in_the_existing_prefix(self):
+        with patch.object(runtime, "wine") as wine:
+            with self.assertRaises(ValueError):
+                runtime.callback("adskidmgr:/login?code=EXAMPLE")
+            wine.assert_not_called()
+        self.initialized()
+        with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 1)) as wine:
+            with self.assertRaises(ValueError):
+                runtime.callback("adskidmgr:/login?code=EXAMPLE")
+            self.assertEqual(wine.call_count, 1)
+
+    def test_rejects_other_protocols_and_control_characters(self):
+        for uri in ("file:///etc/passwd", "https://example.com/", "adskidmgr:/login\ncode=EXAMPLE", "adskidmgr:/x\0", ""):
+            with self.subTest(uri=uri), self.assertRaises(ValueError):
+                runtime.validate_url(uri, {"adskidmgr"})
+
+    def test_failed_callback_does_not_print_the_authentication_url(self):
+        self.initialized()
+        errors = io.StringIO()
+        with patch.object(runtime, "callback_registered", return_value=True), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 1)), contextlib.redirect_stderr(errors):
+            code = runtime.main(["callback", "adskidmgr:/login?code=EXAMPLE_PRIVATE"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("EXAMPLE_PRIVATE", errors.getvalue())
+
+    def test_partial_deployment_is_not_a_launcher(self):
+        path = self.product("partial")
+        (path.parent / "FusionLauncher.exe.ini").unlink()
+        self.assertEqual(runtime.launch_candidates(), [])
+
+    def test_multiple_versions_require_explicit_selection_without_a_shortcut(self):
+        self.product("old")
+        selected = self.product("new")
+        with self.assertRaises(ValueError):
+            runtime.launch()
+        with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine:
+            self.assertEqual(runtime.launch(str(selected)), 0)
+        self.assertEqual(wine.call_args.args, (str(selected),))
+
+    def test_installer_shortcut_precedes_versioned_fallback(self):
+        self.product("old")
+        self.product("new")
+        shortcut = self.prefix / "drive_c/users/capsule/Desktop/Autodesk Fusion.lnk"
+        shortcut.parent.mkdir(parents=True)
+        shortcut.write_text("test fixture")
+        with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine:
+            runtime.launch()
+        self.assertEqual(wine.call_args.args, ("start", "/unix", str(shortcut)))
+
+    def test_bootstrap_success_is_recorded_without_claiming_install_success(self):
+        path = self.home / "user supplied installer.exe"
+        path.write_bytes(b"MZ test installer fixture")
+        output = io.StringIO()
+        with patch.object(runtime, "checked_input", return_value=path), patch.object(runtime, "initialize"), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine, contextlib.redirect_stdout(output):
+            self.assertEqual(runtime.install(str(path), ["--", "--process", "update"]), 0)
+        self.assertEqual(wine.call_args.args, (path, "--process", "update"))
+        self.assertEqual(wine.call_args.kwargs["cwd"], str(self.home))
+        record = json.loads((runtime.state_dir() / "installation.json").read_text())
+        self.assertEqual(record["state"], "bootstrap-exited")
+        self.assertNotIn("installed", record)
+        with patch.object(runtime, "callback_registered", return_value=False), contextlib.redirect_stdout(io.StringIO()) as output:
+            runtime.status()
+        self.assertFalse(json.loads(output.getvalue())["installation_verified"])
+
+    def test_registers_both_routes_only_in_container_home(self):
+        runtime.register()
+        config = (self.home / ".config/mimeapps.list").read_text()
+        self.assertIn("x-scheme-handler/adskidmgr = capsule-callback.desktop;", config)
+        self.assertIn("x-scheme-handler/https = capsule-browser.desktop;", config)
+
+    def dxvk_archive(self, duplicate=False):
+        archive = self.home / "dxvk.tar.gz"
+        with tarfile.open(archive, "w:gz") as output:
+            for architecture in ("x32", "x64"):
+                for name in ("d3d11.dll", "dxgi.dll"):
+                    content = b"MZ test DLL fixture"
+                    info = tarfile.TarInfo(f"dxvk-example/{architecture}/{name}")
+                    info.size = len(content)
+                    output.addfile(info, io.BytesIO(content))
+            if duplicate:
+                info = tarfile.TarInfo("dxvk-example/x64/d3d11.dll")
+                info.size = 2
+                output.addfile(info, io.BytesIO(b"MZ"))
+        return archive
+
+    def test_dxvk_does_not_follow_builtin_dll_symlinks(self):
+        self.initialized()
+        outside = self.home / "builtin.dll"
+        outside.write_bytes(b"preserve this original fixture")
+        destination = self.prefix / "drive_c/windows/system32/d3d11.dll"
+        destination.parent.mkdir(parents=True)
+        destination.symlink_to(outside)
+        archive = self.dxvk_archive()
+        with patch.object(runtime, "checked_input", return_value=archive), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)), contextlib.redirect_stdout(io.StringIO()):
+            runtime.install_dxvk(str(archive))
+        self.assertFalse(destination.is_symlink())
+        self.assertEqual(outside.read_bytes(), b"preserve this original fixture")
+
+    def test_duplicate_archive_entries_are_rejected_before_changing_the_prefix(self):
+        self.initialized()
+        archive = self.dxvk_archive(duplicate=True)
+        with patch.object(runtime, "checked_input", return_value=archive), self.assertRaises(ValueError):
+            runtime.install_dxvk(str(archive))
+        self.assertFalse((self.prefix / "drive_c/windows").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

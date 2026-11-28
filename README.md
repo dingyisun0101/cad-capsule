@@ -1,0 +1,211 @@
+# Cad Capsule
+
+An experimental Linux container environment for use with Autodesk Fusion®.
+Original orchestration code is licensed under [MIT](LICENSE).
+
+**Status: development scaffold. A successful container build or bootstrapper exit
+does not establish that current Fusion installs, authenticates, or renders under
+Wine. No end-to-end Fusion compatibility claim is made.** Existing community
+installers are not bundled or used as a foundation.
+
+## What is in the project
+
+- A rootless Podman launcher and Ubuntu 24.04 container recipe.
+- Upstream Wine packages and a native Linux Firefox package from Mozilla's APT
+  repository. Firefox is the initial freely licensed browser candidate; Chrome
+  integration is not implemented in this first version.
+- A private D-Bus session and container-local browser/protocol associations.
+- A persistent home and Wine prefix for the Windows streaming installer, all
+  subsequently downloaded components, login state, and application updates.
+- Optional installation of D3D11 DLLs from a user-supplied upstream DXVK archive.
+- Source checks and a build smoke test, with no application binaries published.
+
+Autodesk software, browser profiles, model files, installers, fonts from Windows,
+and downloaded proprietary dependencies are **not included in the repository**.
+Read [licensing and provenance](docs/LEGAL.md) before publishing derivatives or
+container images.
+
+## Host prerequisites
+
+The initial launcher targets an x86-64 Linux desktop with an NVIDIA GPU. The
+development PC reports Ubuntu 26.04, GNOME/Wayland, an i9-13900KF, 32 GB RAM, and an
+RTX 4090. The image uses Ubuntu 24.04 userland independently of the host version.
+
+1. Install Podman and `xauth` from your distribution. On Ubuntu:
+
+   ```sh
+   sudo apt update
+   sudo apt install podman xauth
+   ```
+
+2. Install/configure [NVIDIA Container Toolkit with CDI](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html).
+   `nvidia-ctk cdi list` should list `nvidia.com/gpu=all`. The project never replaces
+   the host graphics driver or installs host packages automatically.
+3. Run from a desktop terminal with a local `DISPLAY` and working `xauth` cookie.
+   Wayland is supported through the host's XWayland server. No `xhost +` is needed.
+4. Have sufficient real free space for the installed application, installer
+   downloads, caches, and snapshots. Installation is online. The launcher never
+   falsifies disk-space checks or changes Autodesk executables.
+
+## Build and check graphics
+
+```sh
+./capsule build
+./capsule gpu-check
+```
+
+The local build resolves the Ubuntu base image to a digest. It fetches current
+signed upstream packages and records their versions in the image at
+`/usr/local/share/cad-capsule/packages.tsv`. This is **not** a fully locked package
+build. Retain the built image; changing Wine, dependencies, or host drivers needs
+retesting. `WINE_CHANNEL=stable|staging|devel` and an available exact `WINE_VERSION`
+can be supplied when building; the initial default is staging. Proprietary
+software is never installed during image build.
+
+`gpu-check` must show the real NVIDIA device rather than only a software Vulkan
+renderer. This checks container GPU visibility, not Fusion's viewport.
+
+## Install from Autodesk's Windows downloader
+
+Download the current Windows installer yourself through your authorized
+[Autodesk account](https://manage.autodesk.com/) or
+[official product page](https://www.autodesk.com/products/fusion-360/overview).
+Check its origin/signature and applicable license terms. This project does not
+authenticate the publisher of a supplied executable; an MZ header only checks its
+file format.
+
+```sh
+./capsule install "$HOME/Downloads/Fusion Client Downloader.exe"
+./capsule status
+```
+
+Use the actual downloaded filename. The launcher privately stages the file under
+its SHA-256 outside the checkout, mounts that directory read-only, initializes
+the persistent prefix, and runs the **Windows installer under Wine**. The
+installer performs its own download, unpacking, registration, and setup. It runs
+from a writable working directory. Standard UI installation is the default:
+review Autodesk's dialogs and applicable agreements yourself.
+
+**Keep the container running until the actual installation finishes.** A small
+bootstrapper can exit while `streamer.exe` and other children continue downloading
+or installing. The long-lived container and private bus remain alive after the
+`install` command returns. `status` reports the bootstrap state, discovered
+launchers, Windows protocol registration, and installation-log paths. It does
+not label a partial download or a zero exit code as a verified installation.
+Do not run another installation while a downloader is still active.
+
+Open `./capsule shell` to inspect local installation logs when necessary. Autodesk
+documents its [streaming installation and logs](https://help.autodesk.com/view/fusion360/ENU/?caas=caas%2Fsfdcarticles%2Fsfdcarticles%2FUsing-installation-log-files-to-resolve-installation-or-update-problems-in-Fusion-360.html).
+Logs can contain private information; review and redact before sharing.
+
+Normal vendor-documented switches can be forwarded after `--`, for example a
+per-user update with the current installer:
+
+```sh
+./capsule install "$HOME/Downloads/Fusion Client Downloader.exe" -- --process update
+```
+
+The project does not pre-accept vendor agreements, provide an Autodesk license,
+extract an unofficial portable installation, or bypass authentication. If the
+official installer fails under Wine, preserve its private logs and report the
+failure without publishing proprietary files.
+
+## Optional DXVK, then launch
+
+After the installer has completed, close its applications and restart the
+container before changing DLLs. Obtain an unmodified `.tar.gz` release from
+[upstream DXVK](https://github.com/doitsujin/dxvk/releases) and verify its origin.
+
+```sh
+./capsule stop
+./capsule dxvk "$HOME/Downloads/dxvk-X.Y.Z.tar.gz"
+./capsule launch
+```
+
+The DXVK command copies only the upstream x32/x64 `d3d11.dll` and `dxgi.dll` into
+the private prefix, configures native/builtin overrides, and records the archive
+hash. DXVK retains its own license; its binaries are not committed here. Current
+DXVK releases have specific driver requirements: consult its upstream docs.
+
+Launch discovery first uses an installer-created product shortcut. If none is
+available, it looks for `FusionLauncher.exe` with its adjacent configuration and
+`Fusion360.exe` in the per-user versioned `webdeploy/production` directory. It
+does not hardcode a deployment hash or choose arbitrarily between multiple
+fallback versions. Use the paths from `status` to select explicitly if necessary:
+
+```sh
+./capsule launch --launcher '/home/capsule/.local/share/cad-capsule/wineprefix/drive_c/users/capsule/AppData/Local/Autodesk/webdeploy/production/VERSION/FusionLauncher.exe'
+```
+
+## Login round trip
+
+```text
+Fusion / Wine → capsule-browser → Linux Firefox in this container
+Firefox → adskidmgr: URI → capsule-callback
+capsule-callback → Wine ShellExecute → installed Identity Manager → Fusion
+```
+
+The Wine browser registry names the internal browser launcher explicitly. Linux
+MIME associations route `adskidmgr:` to the callback wrapper. That wrapper passes
+the original URL as a single argument to `wine start`, using the installed
+Windows protocol registration and the same prefix. It does not guess Identity
+Manager arguments, decode the callback, or write callback URLs to relay files.
+The application itself may retain authentication data in its private profile.
+
+The browser has a dedicated profile and private D-Bus. The host home, host D-Bus,
+and host desktop portal are not mounted. A browser confirmation to open the
+registered application is expected. There is no Windows browser requirement.
+Custom protocol routing follows the
+[Freedesktop scheme-handler convention](https://specifications.freedesktop.org/shared-mime-info/latest/ar01s02.html);
+Autodesk documents the [Identity Manager callback](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Browser-Sign-in-Open-Product-Troubleshooting-Guide-for-Desktop.html).
+
+## Data and snapshots
+
+Private state defaults to `~/.local/share/cad-capsule/`, **outside the repository**:
+
+| Directory | Contents |
+| --- | --- |
+| `home/` | Complete Wine prefix, browser profile, installer caches, account state |
+| `installers/` | User-supplied Windows installer and optional DXVK input |
+| `projects/` | Files shared as `/projects` inside the container |
+| `snapshots/` | Offline copies of `home/` plus image identity |
+
+`CAPSULE_STATE_DIR` selects a different private location; a location overlapping
+the checkout is rejected. `CAPSULE_CONTAINER` and `CAPSULE_IMAGE` select the
+container name and image. `TZ` defaults to `America/Los_Angeles` for the initial
+development PC; set your actual timezone when different.
+
+```sh
+./capsule stop
+./capsule snapshot
+```
+
+Snapshots require a stopped container. They contain proprietary installed files
+and credentials: keep them private. They do not include the container image or
+project files, so retain the recorded image separately and back up projects.
+Stopping or rebuilding the container does not delete persistent state. A new
+Wine runner may upgrade a prefix; snapshot before testing changes. Autodesk may
+require a current application version for online services; snapshots do not
+guarantee continued cloud compatibility.
+
+## Validation and limitations
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 tools/check_publication.py
+bash -n container/session.sh
+```
+
+CI validates the source publication allowlist, routing/lifecycle tests, and an
+image build/version smoke test. It does not run Autodesk's installer or publish
+images. Real acceptance requires installing a current official downloader,
+finishing login, creating and saving a design, restarting the container, and
+reopening that design with hardware rendering. Wine, WebView2, .NET, Identity
+Manager, installer, and update compatibility remain unverified until that is done.
+
+The current runtime is a compatibility experiment, not a strong desktop security
+boundary: it shares the host's X server and GPU. Single-GPU passthrough to a
+Windows VM is outside this project.
+
+Autodesk and Fusion are trademarks of the Autodesk group of companies.
+Cad Capsule is not affiliated with, endorsed by, or sponsored by Autodesk.

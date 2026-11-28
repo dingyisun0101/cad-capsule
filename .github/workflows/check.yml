@@ -1,0 +1,40 @@
+name: Source and container checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: python3 -m unittest discover -s tests -v
+      - run: python3 tools/check_publication.py
+      - run: bash -n container/session.sh
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build free dependency image without any Autodesk files
+        run: docker build --file Containerfile --tag cad-capsule:ci .
+      - name: Check installed tools without initializing proprietary software
+        run: |
+          docker run --rm --entrypoint /bin/sh cad-capsule:ci -c \
+            'wine --version && firefox --version && capsule-runtime --help && test -s /usr/local/share/cad-capsule/packages.tsv'
+      - name: Check persistent session and internal URL registration without Autodesk software
+        run: |
+          docker run --detach --name capsule-session-test \
+            --tmpfs /run/user/1000:rw,mode=0700,uid=1000,gid=1000 cad-capsule:ci
+          trap 'docker rm -f capsule-session-test' EXIT
+          for attempt in $(seq 1 50); do
+            if docker exec capsule-session-test test -f /run/user/1000/ready; then break; fi
+            sleep 0.2
+          done
+          docker exec capsule-session-test test -f /run/user/1000/ready
+          docker exec capsule-session-test dbus-send --session --print-reply \
+            --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames
+          test "$(docker exec capsule-session-test xdg-mime query default x-scheme-handler/adskidmgr)" = capsule-callback.desktop
+          test "$(docker exec capsule-session-test xdg-mime query default x-scheme-handler/https)" = capsule-browser.desktop
+      # Deliberately no image push, release upload, or runtime-state artifacts.

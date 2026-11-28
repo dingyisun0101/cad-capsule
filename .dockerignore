@@ -1,0 +1,8 @@
+**
+!Containerfile
+!container/
+!container/runtime.py
+!container/session.sh
+!container/capsule-browser.desktop
+!container/capsule-callback.desktop
+!LICENSE

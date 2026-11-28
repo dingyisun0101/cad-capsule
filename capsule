@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Manage an experimental desktop application container with persistent state."""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parent
+NAME = os.environ.get("CAPSULE_CONTAINER", "cad-capsule")
+IMAGE = os.environ.get("CAPSULE_IMAGE", "localhost/cad-capsule:dev")
+
+
+def state_root():
+    path = Path(os.environ.get("CAPSULE_STATE_DIR", str(Path.home() / ".local/share/cad-capsule"))).expanduser().resolve()
+    if path == ROOT or path.is_relative_to(ROOT) or ROOT.is_relative_to(path):
+        raise ValueError("CAPSULE_STATE_DIR must be outside and separate from the source checkout.")
+    return path
+
+
+def run(arguments, **kwargs):
+    return subprocess.run(arguments, check=True, **kwargs)
+
+
+def engine(*arguments, **kwargs):
+    return run(["podman", *map(str, arguments)], **kwargs)
+
+
+def inspect():
+    result = subprocess.run(["podman", "inspect", NAME], capture_output=True, text=True)
+    if result.returncode:
+        return None
+    current = json.loads(result.stdout)[0]
+    if current.get("Config", {}).get("Labels", {}).get("io.cad-capsule.managed") != "true":
+        raise ValueError("The chosen container name belongs to another project; choose CAPSULE_CONTAINER.")
+    return current
+
+
+def prepare_state():
+    root = state_root()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for name in ("home", "installers", "projects", "snapshots"):
+        (root / name).mkdir(exist_ok=True, mode=0o700)
+    return root
+
+
+def stage_input(source, suffix):
+    source = Path(source).expanduser().resolve(strict=True)
+    if not source.is_file() or not source.name.lower().endswith(suffix):
+        raise ValueError("Choose an existing input file of the documented type.")
+    with source.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    destination = prepare_state() / "installers" / (digest + suffix)
+    if not destination.exists():
+        shutil.copyfile(source, destination)
+        destination.chmod(0o600)
+    return "/installers/" + destination.name
+
+
+def build():
+    base = os.environ.get("CAPSULE_BASE_IMAGE", "docker.io/library/ubuntu:24.04")
+    engine("pull", base)
+    metadata = engine("image", "inspect", base, capture_output=True, text=True)
+    digest = json.loads(metadata.stdout)[0]["Digest"]
+    # Resolve the base to a digest; retain the completed image for runtime use.
+    repository = base.split("@")[0]
+    if repository.rfind(":") > repository.rfind("/"):
+        repository = repository.rsplit(":", 1)[0]
+    args = ["build", "--file", str(ROOT / "Containerfile"), "--tag", IMAGE,
+            "--build-arg", f"BASE_IMAGE={repository}@{digest}"]
+    for key in ("WINE_CHANNEL", "WINE_VERSION"):
+        if os.environ.get(key):
+            args.extend(["--build-arg", f"{key}={os.environ[key]}"])
+    engine(*args, str(ROOT))
+
+
+def xauthority(root):
+    if not shutil.which("xauth"):
+        raise ValueError("Install the host xauth package before starting the container.")
+    cookies = run(["xauth", "nlist", os.environ["DISPLAY"]], capture_output=True, text=True).stdout
+    if not cookies.strip():
+        raise ValueError("No Xauthority cookie found for DISPLAY; launch from the desktop session.")
+    target = root / "display.cookie"
+    target.touch(mode=0o600, exist_ok=True)
+    target.chmod(0o600)
+    # FamilyWild permits the container's hostname; never print the cookie.
+    portable = "\n".join("ffff" + line[4:] for line in cookies.splitlines()) + "\n"
+    run(["xauth", "-f", str(target), "nmerge", "-"], input=portable, text=True)
+    return target
+
+
+def up():
+    current = inspect()
+    if current and current["State"]["Running"]:
+        return
+    if current:
+        engine("rm", NAME)
+    display = os.environ.get("DISPLAY", "")
+    if not re.fullmatch(r":\d+(?:\.\d+)?", display):
+        raise ValueError("A local X11/XWayland DISPLAY is required.")
+    root = prepare_state()
+    cookie = xauthority(root)
+    args = ["run", "--detach", "--name", NAME, "--init", "--label=io.cad-capsule.managed=true",
+            "--userns=keep-id:uid=1000,gid=1000", "--user=1000:1000",
+            "--cap-drop=ALL", "--security-opt=no-new-privileges", "--shm-size=1g",
+            "--tmpfs=/run/user/1000:rw,mode=0700,uid=1000,gid=1000",
+            "--env", f"DISPLAY={display}", "--env", "XAUTHORITY=/run/capsule-xauth",
+            "--env", f"TZ={os.environ.get('TZ', 'America/Los_Angeles')}",
+            "--volume", f"{cookie}:/run/capsule-xauth:ro",
+            "--volume", "/tmp/.X11-unix:/tmp/.X11-unix:ro",
+            "--volume", f"{root / 'home'}:/home/capsule:rw",
+            "--volume", f"{root / 'installers'}:/installers:ro",
+            "--volume", f"{root / 'projects'}:/projects:rw"]
+    if os.environ.get("CAPSULE_GPU", "nvidia") == "nvidia":
+        args.extend(["--device=nvidia.com/gpu=all"])
+    else:
+        raise ValueError("This initial launcher supports NVIDIA CDI; other GPU wiring is not implemented.")
+    engine(*args, IMAGE)
+    for _ in range(50):
+        ready = subprocess.run(["podman", "exec", NAME, "test", "-f", "/run/user/1000/ready"], capture_output=True)
+        if ready.returncode == 0:
+            return
+        time.sleep(0.2)
+    raise ValueError("Container session did not become ready; inspect podman logs locally.")
+
+
+def execute(*arguments, interactive=False, detached=False):
+    up()
+    flags = ["exec"]
+    if interactive:
+        flags.append("-it")
+    if detached:
+        flags.append("--detach")
+    engine(*flags, NAME, *arguments)
+
+
+def stop():
+    current = inspect()
+    if current:
+        if current["State"]["Running"]:
+            engine("stop", "--time=30", NAME)
+        engine("rm", NAME)
+    print("Container removed; persistent state retained.")
+
+
+def snapshot():
+    current = inspect()
+    if current and current["State"]["Running"]:
+        raise ValueError("Stop the container before taking a consistent snapshot.")
+    root = prepare_state()
+    target = root / "snapshots" / datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    shutil.copytree(root / "home", target / "home", symlinks=True)
+    metadata = {"image": IMAGE}
+    image = engine("image", "inspect", IMAGE, capture_output=True, text=True)
+    metadata["image_id"] = json.loads(image.stdout)[0]["Id"]
+    (target / "snapshot.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    print(f"Private snapshot: {target}")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("build", "up", "stop", "status", "shell", "gpu-check", "snapshot"):
+        commands.add_parser(name)
+    installer = commands.add_parser("install")
+    installer.add_argument("installer")
+    installer.add_argument("arguments", nargs=argparse.REMAINDER)
+    commands.add_parser("dxvk").add_argument("archive")
+    commands.add_parser("browser").add_argument("url", nargs="?", default="https://accounts.autodesk.com/")
+    commands.add_parser("launch").add_argument("--launcher")
+    args = parser.parse_args()
+    try:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", NAME):
+            raise ValueError("Invalid container name.")
+        if not shutil.which("podman"):
+            raise ValueError("Install Podman first; see README prerequisites.")
+        state_root()
+        if args.command == "build":
+            build()
+        elif args.command == "up":
+            up()
+        elif args.command == "stop":
+            stop()
+        elif args.command == "snapshot":
+            snapshot()
+        elif args.command == "shell":
+            execute("bash", interactive=True)
+        elif args.command == "gpu-check":
+            execute("vulkaninfo", "--summary")
+        elif args.command == "install":
+            path = stage_input(args.installer, ".exe")
+            execute("capsule-runtime", "install", path, *args.arguments)
+        elif args.command == "dxvk":
+            path = stage_input(args.archive, ".tar.gz")
+            execute("capsule-runtime", "dxvk", path)
+        elif args.command == "browser":
+            execute("capsule-runtime", "browser", args.url, detached=True)
+        elif args.command == "status":
+            execute("capsule-runtime", "status")
+        elif args.command == "launch":
+            arguments = ["--launcher", args.launcher] if args.launcher else []
+            execute("capsule-runtime", "launch", *arguments)
+        return 0
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        # Never print CalledProcessError: its command can contain an OAuth URL.
+        print(str(error) if isinstance(error, ValueError) else "Command failed. Inspect local status; sensitive command arguments are omitted.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
