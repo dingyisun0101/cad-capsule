@@ -56,7 +56,8 @@ def register():
         )
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w") as stream:
-        config.write(stream)
+        # xdg-utils matches key=value literally, unlike GLib's tolerant parser.
+        config.write(stream, space_around_delimiters=False)
 
 
 def initialize():

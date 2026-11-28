@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -114,11 +115,22 @@ class RuntimeTests(unittest.TestCase):
             runtime.status()
         self.assertFalse(json.loads(output.getvalue())["installation_verified"])
 
-    def test_registers_both_routes_only_in_container_home(self):
+    @unittest.skipUnless(shutil.which("xdg-mime"), "xdg-utils not installed on this test host")
+    def test_real_xdg_mime_resolves_both_routes_from_private_configuration(self):
+        applications = self.home / ".local/share/applications"
+        applications.mkdir(parents=True)
+        for desktop in (ROOT / "container").glob("*.desktop"):
+            shutil.copyfile(desktop, applications / desktop.name)
         runtime.register()
-        config = (self.home / ".config/mimeapps.list").read_text()
-        self.assertIn("x-scheme-handler/adskidmgr = capsule-callback.desktop;", config)
-        self.assertIn("x-scheme-handler/https = capsule-browser.desktop;", config)
+        environment = os.environ | {
+            "XDG_CONFIG_HOME": str(self.home / ".config"),
+            "XDG_DATA_HOME": str(self.home / ".local/share"),
+            "XDG_CURRENT_DESKTOP": "X-Generic",
+        }
+        for scheme, expected in (("adskidmgr", "capsule-callback.desktop"), ("https", "capsule-browser.desktop")):
+            result = subprocess.run(["xdg-mime", "query", "default", f"x-scheme-handler/{scheme}"],
+                                    env=environment, check=True, capture_output=True, text=True)
+            self.assertEqual(result.stdout.strip(), expected)
 
     def dxvk_archive(self, duplicate=False):
         archive = self.home / "dxvk.tar.gz"
