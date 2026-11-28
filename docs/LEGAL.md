@@ -44,6 +44,7 @@ this project does not imply Linux support or certification by Autodesk.
 | --- | --- |
 | Ubuntu and APT packages | Fetched from upstream repositories at local/CI build time; individual package licenses and notices apply. Installed copyright files remain under `/usr/share/doc/`. |
 | Wine | Unmodified upstream packages; LGPL-2.1-or-later and component notices apply. See the [upstream license](https://github.com/wine-mirror/wine/blob/master/LICENSE). |
+| Wine Mono and Gecko | Matching upstream MSIs downloaded from WineHQ into the user's private cache at runtime. Their separate bundled licenses and notices apply; these binaries are not stored in Git or published as project artifacts. |
 | Mozilla Firefox | Unmodified upstream package; MPL-2.0 and other bundled licenses/notices apply. See [Mozilla licensing](https://www.mozilla.org/en-US/MPL/) and the browser's `about:license`. |
 | DXVK | Optional user-supplied unmodified release; the [upstream zlib license](https://github.com/doitsujin/dxvk/blob/master/LICENSE) applies. No DXVK code or binaries are vendored. |
 | NVIDIA driver/toolkit | Installed/configured on the host separately; NVIDIA's applicable terms apply. Driver libraries exposed through CDI do not become MIT-licensed. |

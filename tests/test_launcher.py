@@ -50,6 +50,30 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("--network=host", command)
         self.assertFalse(any("/bus:" in item for item in command))
         self.assertNotIn(f"{Path.home()}:/home/capsule:rw", command)
+        runtime_mount = next(item for item in command if item.endswith(":/run/user/1000:rw"))
+        self.assertTrue(Path(runtime_mount.split(":")[0]).is_relative_to(root / "runtime"))
+        self.assertFalse(any("uid=" in item and item.startswith("--tmpfs") for item in command))
+
+    def test_runtime_directories_are_unique_and_private(self):
+        root = launcher.prepare_state()
+        first = launcher.runtime_directory(root)
+        second = launcher.runtime_directory(root)
+        self.assertNotEqual(first, second)
+        self.assertEqual(first.stat().st_mode & 0o777, 0o700)
+
+    def test_stop_cleans_only_the_container_owned_runtime_directory(self):
+        root = launcher.prepare_state()
+        own = launcher.runtime_directory(root)
+        unrelated = self.root / "unrelated"
+        unrelated.mkdir()
+        current = {"State": {"Running": False}, "Mounts": [
+            {"Destination": "/run/user/1000", "Source": str(own)},
+            {"Destination": "/projects", "Source": str(unrelated)},
+        ]}
+        with patch.object(launcher, "inspect", return_value=current), patch.object(launcher, "engine"), patch("builtins.print"):
+            launcher.stop()
+        self.assertFalse(own.exists())
+        self.assertTrue(unrelated.exists())
 
     def test_does_not_remove_an_unrelated_container_with_the_same_name(self):
         result = subprocess.CompletedProcess([], 0, stdout=json.dumps([{"State": {"Running": False}, "Config": {"Labels": {}}}]))

@@ -15,6 +15,7 @@ jobs:
       - run: bash -n container/session.sh
   image:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build free dependency image without any Autodesk files
@@ -45,4 +46,22 @@ jobs:
             'import pathlib, subprocess; p = subprocess.Popen(["sleep", "60"]); pathlib.Path("/home/capsule/child.pid").write_text(str(p.pid))'
           docker exec capsule-session-test python3 -c \
             'import os, pathlib; os.kill(int(pathlib.Path("/home/capsule/child.pid").read_text()), 0)'
+      - name: Initialize an actual Wine prefix with verified open-source components
+        run: |
+          docker run --rm --interactive --user 0 --entrypoint /bin/bash cad-capsule:ci <<'SH'
+          set -euo pipefail
+          apt-get update -qq
+          apt-get install -y --no-install-recommends xvfb xauth >/dev/null
+          runuser -u capsule -- dbus-run-session -- xvfb-run -a python3 - <<'PY'
+          import importlib.util
+          import subprocess
+          spec = importlib.util.spec_from_file_location("runtime", "/usr/local/lib/cad-capsule/runtime.py")
+          runtime = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(runtime)
+          runtime.initialize()
+          assert runtime.prefix_ready(), "Wine initialization did not finish"
+          subprocess.run(["wineserver", "-k"], check=False)
+          print("Actual Wine initialization completed without Autodesk software")
+          PY
+          SH
       # Deliberately no image push, release upload, or runtime-state artifacts.

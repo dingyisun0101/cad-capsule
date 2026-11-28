@@ -8,10 +8,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 from urllib.parse import urlsplit
+import urllib.request
 
 
 CALLBACK_KEY = r"HKCR\adskidmgr\shell\open\command"
@@ -31,14 +35,14 @@ def state_dir():
     return result
 
 
-def wine(*arguments, capture=False, cwd=None):
+def wine(*arguments, capture=False, cwd=None, timeout=None):
     environment = os.environ.copy()
     environment["WINEPREFIX"] = str(prefix())
     return subprocess.run(
         ["wine", *map(str, arguments)], env=environment, cwd=cwd,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.DEVNULL if capture else None,
-        check=False,
+        check=False, timeout=timeout,
     )
 
 
@@ -60,10 +64,82 @@ def register():
         config.write(stream, space_around_delimiters=False)
 
 
+def component_manifest(wine_root):
+    """Read dependency names and trusted hashes from installed Wine modules.
+
+    Wine additionally checks each component's exact expected hash when using
+    this cache. No Wine source code or component binaries are vendored here.
+    """
+    result = {}
+    for module in wine_root.glob("lib*/wine/*-windows/appwiz.cpl"):
+        data = module.read_bytes()
+        names = set(re.findall(r"wine-(?:mono|gecko)-[0-9.]+-(?:x86|x86_64)\.msi",
+                               data.decode("utf-16le", errors="ignore")))
+        hashes = {value.decode("ascii") for value in re.findall(
+            rb"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", data)}
+        if names and not hashes:
+            raise ValueError("Wine component metadata has no integrity hashes.")
+        for name in names:
+            result.setdefault(name, set()).update(hashes)
+    if not result:
+        raise ValueError("Cannot find the installed Wine component metadata.")
+    return result
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def prepare_components(wine_root=None):
+    if wine_root is None:
+        loader = shutil.which("wine")
+        if not loader:
+            raise ValueError("Wine loader not found.")
+        wine_root = Path(loader).resolve().parent.parent
+    cache = Path(os.environ.get("XDG_CACHE_HOME", str(home() / ".cache"))) / "wine"
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for name, hashes in sorted(component_manifest(wine_root).items()):
+        destination = cache / name
+        if destination.is_file() and file_hash(destination) in hashes:
+            continue
+        match = re.fullmatch(r"(wine-(?:mono|gecko))-([0-9.]+)-(x86|x86_64)\.msi", name)
+        if not match:
+            raise ValueError("Unexpected Wine component filename.")
+        url = f"https://dl.winehq.org/wine/{match[1]}/{match[2]}/{name}"
+        print(f"Preparing upstream Wine component: {name}", flush=True)
+        descriptor, temporary = tempfile.mkstemp(prefix=name + ".", suffix=".part", dir=cache)
+        temporary = Path(temporary)
+        try:
+            digest = hashlib.sha256()
+            size = 0
+            with os.fdopen(descriptor, "wb") as output, urllib.request.urlopen(url, timeout=60) as response:
+                if not response.geturl().startswith("https://"):
+                    raise ValueError("Wine component download did not retain HTTPS.")
+                while block := response.read(1024 * 1024):
+                    size += len(block)
+                    if size > 512 * 1024 * 1024:
+                        raise ValueError("Unexpectedly large Wine component.")
+                    digest.update(block)
+                    output.write(block)
+            if digest.hexdigest() not in hashes:
+                raise ValueError("Wine component integrity check failed.")
+            temporary.replace(destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def prefix_ready():
+    marker = prefix() / ".cad-capsule-initialized"
+    return marker.is_file() and marker.read_text() == "1\n" and (prefix() / "system.reg").is_file()
+
+
 def initialize():
+    prepare_components()
     prefix().mkdir(parents=True, exist_ok=True)
-    if not (prefix() / "system.reg").exists():
-        if wine("wineboot", "--init").returncode:
+    if not prefix_ready():
+        option = "--update" if (prefix() / "system.reg").exists() else "--init"
+        if wine("wineboot", option, timeout=300).returncode:
             raise ValueError("Wine initialization failed; the prefix was retained.")
     for arguments in (
         ("reg", "add", r"HKCU\Software\Wine", "/v", "Version", "/d", "win10", "/f"),
@@ -73,6 +149,10 @@ def initialize():
         if wine(*arguments, capture=True).returncode:
             raise ValueError("Wine browser configuration failed.")
     register()
+    marker = prefix() / ".cad-capsule-initialized"
+    temporary = marker.with_suffix(".tmp")
+    temporary.write_text("1\n")
+    temporary.replace(marker)
 
 
 def validate_url(value, schemes):
@@ -217,7 +297,7 @@ def install_dxvk(value):
 def status():
     record = state_dir() / "installation.json"
     result = {
-        "prefix_initialized": (prefix() / "system.reg").exists(),
+        "prefix_initialized": prefix_ready(),
         "bootstrap": json.loads(record.read_text()) if record.exists() else None,
         "launchers": list(map(str, launch_candidates())),
         "shortcuts": list(map(str, shortcuts())),
@@ -230,6 +310,7 @@ def status():
 
 
 def main(arguments=None):
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("register", "status"):
@@ -257,7 +338,7 @@ def main(arguments=None):
         elif args.command == "browser":
             browser(args.value)
         return 0
-    except (OSError, ValueError, tarfile.TarError):
+    except (OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired):
         # An exception's representation can contain an OAuth URL or a secret.
         print("Operation failed; check installation status, input paths, and the command documentation. Callback URLs are not logged.", file=sys.stderr)
         return 1

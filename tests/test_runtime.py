@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -26,7 +27,8 @@ class RuntimeTests(unittest.TestCase):
         self.home = Path(self.temp.name)
         self.prefix = self.home / "prefix"
         self.prefix.mkdir()
-        self.environment = patch.dict(os.environ, {"HOME": str(self.home), "WINEPREFIX": str(self.prefix)})
+        self.environment = patch.dict(os.environ, {"HOME": str(self.home), "WINEPREFIX": str(self.prefix),
+                                                  "XDG_CACHE_HOME": str(self.home / ".cache")})
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
@@ -39,6 +41,57 @@ class RuntimeTests(unittest.TestCase):
         for name in ("FusionLauncher.exe", "FusionLauncher.exe.ini", "Fusion360.exe"):
             (folder / name).write_text("test fixture, not vendor content")
         return folder / "FusionLauncher.exe"
+
+    def component_fixture(self, payload):
+        folder = self.home / "runner/lib/wine/x86_64-windows"
+        folder.mkdir(parents=True)
+        name = "wine-mono-1.2.3-x86.msi"
+        metadata = name.encode("utf-16le") + b"\0\0" + hashlib.sha256(payload).hexdigest().encode()
+        (folder / "appwiz.cpl").write_bytes(metadata)
+        return self.home / "runner", name
+
+    def component_response(self, payload):
+        class Response(io.BytesIO):
+            def geturl(self):
+                return "https://dl.winehq.org/wine/test-component"
+        return Response(payload)
+
+    def test_verified_component_cache_does_not_require_network(self):
+        payload = b"Original component test fixture"
+        root, name = self.component_fixture(payload)
+        cache = self.home / ".cache/wine"
+        cache.mkdir(parents=True)
+        (cache / name).write_bytes(payload)
+        with patch.object(runtime.urllib.request, "urlopen") as download:
+            runtime.prepare_components(root)
+        download.assert_not_called()
+
+    def test_component_download_is_verified_and_cached_atomically(self):
+        payload = b"Original component test fixture"
+        root, name = self.component_fixture(payload)
+        with patch.object(runtime.urllib.request, "urlopen", return_value=self.component_response(payload)), contextlib.redirect_stdout(io.StringIO()):
+            runtime.prepare_components(root)
+        self.assertEqual((self.home / ".cache/wine" / name).read_bytes(), payload)
+        self.assertEqual(list((self.home / ".cache/wine").glob("*.part")), [])
+
+    def test_component_hash_mismatch_is_rejected_without_a_cache_entry(self):
+        root, name = self.component_fixture(b"Expected component fixture")
+        with patch.object(runtime.urllib.request, "urlopen", return_value=self.component_response(b"Mismatched fixture")), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+            runtime.prepare_components(root)
+        self.assertFalse((self.home / ".cache/wine" / name).exists())
+        self.assertEqual(list((self.home / ".cache/wine").glob("*.part")), [])
+
+    def test_partial_registry_does_not_skip_failed_prefix_initialization(self):
+        def fail_boot(*arguments, **kwargs):
+            self.initialized()  # Wine can create this file before setup finishes.
+            return subprocess.CompletedProcess([], 1)
+        with patch.object(runtime, "prepare_components"), patch.object(runtime, "wine", side_effect=fail_boot), self.assertRaises(ValueError):
+            runtime.initialize()
+        self.assertFalse(runtime.prefix_ready())
+        with patch.object(runtime, "prepare_components"), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine:
+            runtime.initialize()
+        self.assertEqual(wine.call_args_list[0].args, ("wineboot", "--update"))
+        self.assertTrue(runtime.prefix_ready())
 
     def test_callback_preserves_complete_uri_and_prefix_without_a_shell(self):
         self.initialized()

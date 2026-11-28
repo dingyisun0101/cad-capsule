@@ -86,6 +86,14 @@ installer performs its own download, unpacking, registration, and setup. It runs
 from a writable working directory. Standard UI installation is the default:
 review Autodesk's dialogs and applicable agreements yourself.
 
+Before Wine's first initialization, the runtime prepares its matching open-source
+Mono and Gecko components in the private Wine cache. Filenames and integrity
+hashes are read from the installed Wine modules; downloads use WineHQ over HTTPS.
+Wine also checks the component-specific hash before installing from that cache.
+This avoids Wine's separate component-download dialogs, which can block first-run
+setup under native input restrictions on Wayland. An interrupted Wine prefix is
+retried instead of treating the mere presence of a registry file as completion.
+
 **Keep the container running until the actual installation finishes.** A small
 bootstrapper can exit while `streamer.exe` and other children continue downloading
 or installing. The long-lived container and private bus remain alive after the
@@ -169,6 +177,7 @@ Private state defaults to `~/.local/share/cad-capsule/`, **outside the repositor
 | `installers/` | User-supplied Windows installer and optional DXVK input |
 | `projects/` | Files shared as `/projects` inside the container |
 | `snapshots/` | Offline copies of `home/` plus image identity |
+| `runtime/` | Dedicated private session directories; removed when their container is stopped |
 
 `CAPSULE_STATE_DIR` selects a different private location; a location overlapping
 the checkout is rejected. `CAPSULE_CONTAINER` and `CAPSULE_IMAGE` select the
@@ -196,8 +205,9 @@ python3 tools/check_publication.py
 bash -n container/session.sh
 ```
 
-CI validates the source publication allowlist, routing/lifecycle tests, and an
-image build/version smoke test. It does not run Autodesk's installer or publish
+CI validates the source publication allowlist, routing/lifecycle tests, an
+image build/version smoke test, and actual Wine prefix initialization using a
+virtual X display and verified open-source components. It does not run Autodesk's installer or publish
 images. Real acceptance requires installing a current official downloader,
 finishing login, creating and saving a design, restarting the container, and
 reopening that design with hardware rendering. Wine, WebView2, .NET, Identity

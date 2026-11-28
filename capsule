@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent
@@ -96,21 +97,39 @@ def xauthority(root):
     return target
 
 
+def runtime_directory(root):
+    parent = root / "runtime"
+    parent.mkdir(exist_ok=True, mode=0o700)
+    return Path(tempfile.mkdtemp(prefix="session-", dir=parent))
+
+
+def cleanup_runtime(container):
+    parent = state_root() / "runtime"
+    for mount in container.get("Mounts", []):
+        if mount.get("Destination") != "/run/user/1000":
+            continue
+        source = Path(mount.get("Source", ""))
+        if source.parent == parent and source.name.startswith("session-") and source.exists():
+            shutil.rmtree(source)
+
+
 def up():
     current = inspect()
     if current and current["State"]["Running"]:
         return
     if current:
         engine("rm", NAME)
+        cleanup_runtime(current)
     display = os.environ.get("DISPLAY", "")
     if not re.fullmatch(r":\d+(?:\.\d+)?", display):
         raise ValueError("A local X11/XWayland DISPLAY is required.")
     root = prepare_state()
     cookie = xauthority(root)
+    runtime = runtime_directory(root)
     args = ["run", "--detach", "--name", NAME, "--init", "--label=io.cad-capsule.managed=true",
             "--userns=keep-id:uid=1000,gid=1000", "--user=1000:1000",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--shm-size=1g",
-            "--tmpfs=/run/user/1000:rw,mode=0700,uid=1000,gid=1000",
+            "--volume", f"{runtime}:/run/user/1000:rw",
             "--env", f"DISPLAY={display}", "--env", "XAUTHORITY=/run/capsule-xauth",
             "--env", f"TZ={os.environ.get('TZ', 'America/Los_Angeles')}",
             "--volume", f"{cookie}:/run/capsule-xauth:ro",
@@ -147,6 +166,7 @@ def stop():
         if current["State"]["Running"]:
             engine("stop", "--time=30", NAME)
         engine("rm", NAME)
+        cleanup_runtime(current)
     print("Container removed; persistent state retained.")
 
 
