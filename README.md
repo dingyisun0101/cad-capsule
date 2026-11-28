@@ -3,9 +3,10 @@
 An experimental Linux container environment for use with Autodesk Fusion®.
 Original orchestration code is licensed under [MIT](LICENSE).
 
-**Status: development scaffold. A successful container build or bootstrapper exit
-does not establish that current Fusion installs, authenticates, or renders under
-Wine. No end-to-end Fusion compatibility claim is made.** Existing community
+**Status: installation and relaunch verified on one PC on November 28, 2026.
+Fusion 2706.1.17 reached its welcome/sign-in screen under Wine Staging 11.23,
+including after container recreation. Authentication and CAD rendering remain
+unverified; this is not an end-to-end compatibility claim.** Existing community
 installers are not bundled or used as a foundation.
 
 ## What is in the project
@@ -199,6 +200,22 @@ guarantee continued cloud compatibility.
 
 ## Validation and limitations
 
+The local installation check used Autodesk's official Windows streaming
+downloader, SHA-256
+`1e236876c03f7e3fd3ea1975057d7acfad54de8e933445e4e81e5a29a7fbbec3`.
+Its Autodesk Authenticode signature, timestamp, certificate chain, and revocation
+checks passed. The vendor's private streamer log recorded deployment of
+**2706.1.17** and **Process Complete in 275.71873 seconds**. Fusion then opened
+its welcome/sign-in screen. After stopping and removing the container, recreating
+it with the same persistent home, and launching its installer-created shortcut,
+Fusion reached that screen again. The private installer, payloads, logs, and
+screenshots are not published.
+
+This check used Ubuntu 26.04.1, Wine Staging 11.23, an RTX 4090, and NVIDIA
+driver 580.178.04. Vulkan and OpenGL could see the actual GPU inside the
+container. No DXVK overrides were installed for this check. GPU visibility and
+a working sign-in screen do not verify Fusion's CAD viewport.
+
 ```sh
 python3 -m unittest discover -s tests -v
 python3 tools/check_publication.py
@@ -207,11 +224,15 @@ bash -n container/session.sh
 
 CI validates the source publication allowlist, routing/lifecycle tests, an
 image build/version smoke test, and actual Wine prefix initialization using a
-virtual X display and verified open-source components. It does not run Autodesk's installer or publish
-images. Real acceptance requires installing a current official downloader,
-finishing login, creating and saving a design, restarting the container, and
-reopening that design with hardware rendering. Wine, WebView2, .NET, Identity
-Manager, installer, and update compatibility remain unverified until that is done.
+virtual X display and verified open-source components. It does not run Autodesk's
+installer or publish images. Full acceptance still requires finishing the browser
+login round trip, creating and saving a design, restarting the container, and
+reopening that design with hardware rendering. Identity Manager callback
+registration was absent at the initial welcome screen; the actual authentication
+handoff has not been exercised. Modeling, WebView2-dependent workflows, and
+application updates also remain unverified. The `status` command deliberately
+reports observations rather than treating file presence or bootstrap exit as
+automatic installation verification; the result above is a manual local check.
 
 The current runtime is a compatibility experiment, not a strong desktop security
 boundary: it shares the host's X server and GPU. Single-GPU passthrough to a
