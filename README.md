@@ -3,11 +3,12 @@
 An experimental Linux container environment for use with Autodesk Fusion®.
 Original orchestration code is licensed under [MIT](LICENSE).
 
-**Status: installation and relaunch verified on one PC on November 28, 2026.
-Fusion 2706.1.17 reached its welcome/sign-in screen under Wine Staging 11.23,
-including after container recreation. A complete host Chrome login round trip
-was also confirmed on that PC. CAD modeling and rendering remain unverified;
-this is not a full compatibility claim.** Existing community
+**Status: installation, host Chrome login, and automated CAD smoke tests verified
+on one PC on November 28, 2026. Fusion 2706.1.17 runs under Wine Staging 11.23;
+DXVK 3.2 enabled verified viewport image export. Native Part/default-document
+commands, sketch/extrude modeling, and a local F3D export/import round trip passed.
+The design-type selector still needs an interactive retest; New Tab is configured
+to bypass it. This is not a full compatibility claim.** Existing community
 installers are not bundled or used as a foundation.
 
 ## What is in the project
@@ -143,9 +144,18 @@ container before changing DLLs. Obtain an unmodified `.tar.gz` release from
 ```
 
 The DXVK command copies only the upstream x32/x64 `d3d11.dll` and `dxgi.dll` into
-the private prefix, configures native/builtin overrides, and records the archive
-hash. DXVK retains its own license; its binaries are not committed here. Current
+the private prefix, configures native/builtin overrides scoped to `Fusion360.exe`,
+and records the archive hash. Existing global Wine overrides are left unchanged.
+DXVK retains its own license; its binaries are not committed here. Current
 DXVK releases have specific driver requirements: consult its upstream docs.
+
+In the local comparison, WineD3D created valid geometry but produced no viewport
+image files despite the API reporting success. With official DXVK 3.2 on NVIDIA
+580.178.04, the same test produced PNG and JPEG images; the PNG was visually
+checked and showed the expected solid cylinder. DXVK logs confirmed the RTX 4090.
+The downloaded archive matched the SHA-256 digest in the upstream release
+metadata. See [DXVK 3.2](https://github.com/doitsujin/dxvk/releases/tag/v3.2) and
+[driver requirements](https://github.com/doitsujin/dxvk/wiki/Driver-support).
 
 Launch discovery first uses an installer-created product shortcut. If none is
 available, it looks for `FusionLauncher.exe` with its adjacent configuration and
@@ -179,7 +189,7 @@ out and the left panel remained blank. Rebuild the image after updating the
 source to add these options.
 
 For small text and controls on a high-resolution display, use
-`./capsule launch --ui-scale 3` for 300% Wine desktop UI scaling. The supported range is
+`./capsule launch --ui-scale 2` for 200% Wine desktop UI scaling. The supported range is
 0.5–4.0. `CAPSULE_UI_SCALE` supplies a default; an explicit flag takes precedence.
 Close Fusion and stop its container before changing this setting. The option
 sets `HKCU\Control Panel\Desktop\LogPixels` to the nearest integer DPI at
@@ -195,13 +205,15 @@ device scale of 3. The launcher clears the global Qt multiplier when setting
 native DPI to avoid multiplying the scale twice. See Wine's
 [DPI configuration implementation](https://github.com/wine-mirror/wine/blob/master/programs/winecfg/x11drvdlg.c)
 and [Qt's platform DPI guidance](https://doc.qt.io/qt-6/highdpi.html#configuring).
+The 300% test was subsequently reduced to 200% (192 DPI), with browser renderer
+arguments confirming an effective device scale of 2.
 
 For a blank embedded Home page or data panel on the tested Wine setup, use the
 separate Wine browser compatibility mode. Close Fusion before restarting:
 
 ```sh
 ./capsule stop
-./capsule launch --webview-wine --ui-scale 3
+./capsule launch --webview-wine --ui-scale 2
 ```
 
 This mode selects Qt's OpenGL compositor with `QSG_RHI_BACKEND=opengl` and
@@ -219,19 +231,43 @@ and [graphics backend controls](https://doc.qt.io/qt-6.8/qtwebengine-features.ht
 In the actual installation test, this combination let Home finish loading and
 reach its ready state, with renderer threads running and no shared-DXGI-texture
 errors. Qt reported OpenGL, and visual testing confirmed the white stripe was
-gone. Native Wine DPI was subsequently set to 288 for a 300% scale test.
+gone. The current local configuration uses 200% native Wine scaling and DXVK
+for Fusion's Direct3D graphics.
 
 Keep the installer-created shortcut or `FusionLauncher.exe` as the launch target.
 In a direct `Fusion360.exe` diagnostic launch, the bundled Node document service
 exited with `open EISDIR` while initializing standard error, and New Design
 hung. Returning to the installer-created shortcut let that service connect and
 initialize, and the startup document completed in 3.25 seconds. This did not
-resolve the later New Design wait. A live trace resolved that wait to
-`DocumentTypeSelectorDialog::show`: the visible "What do you want to create?"
-selector was awaiting a design choice. Select a design type and click Create.
-Autodesk also documents Ctrl+N as the shortcut to create the default design
-directly. The end-to-end interactive test remains pending. See
-[Autodesk's design creation workflow](https://help.autodesk.com/cloudhelp/ENU/Fusion-Designs/files/ASM-CREATE-DESIGN.htm).
+resolve the later New Design wait. A live trace located that wait in
+`DocumentTypeSelectorDialog::show`; the user confirmed that the selector remained
+open even after selecting a design type and clicking Create.
+
+To bypass that dialog for the New Tab (+) button, enable **Preferences > General >
+New document tab (+) creates default design**. Autodesk also documents Ctrl+N as
+the shortcut to create the default design directly. The local setting was changed
+from OFF to ON and verified after container recreation. In this installed build,
+the equivalent built-in Text Commands are:
+
+```text
+Options.Get NewDocTabCreatesDefaultDesign
+Options.Set NewDocTabCreatesDefaultDesign ON
+Options.Save
+```
+
+Use `OFF` to restore the selector. These commands were checked against this
+installation's `TextCommands.List` help. Its Python preference API does not yet
+expose the newer property shown in current Autodesk documentation.
+
+A temporary original add-in exercised Fusion's native `NewPartDocumentCommand`
+and `NewSingleDocumentCommand`: each created a valid document and returned to
+`SelectCommand`. Separate API checks created a circle and extruded it into a
+solid with the expected volume, exported a local F3D, and re-imported it with the
+same geometry. No cloud model was created or changed. Actual mouse interaction
+with New Tab, Home, and the selector remains unverified in the final configuration
+because native desktop control was unavailable in the test session. See
+[Autodesk's design creation workflow](https://help.autodesk.com/cloudhelp/ENU/Fusion-Designs/files/ASM-CREATE-DESIGN.htm)
+and [document creation API](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Documents_add.htm).
 No vendor binaries were modified or redistributed.
 
 ## Login round trip

@@ -346,7 +346,7 @@ class RuntimeTests(unittest.TestCase):
                 output.addfile(info, io.BytesIO(b"MZ"))
         return archive
 
-    def test_dxvk_does_not_follow_builtin_dll_symlinks(self):
+    def test_dxvk_scopes_overrides_and_preserves_builtin_symlink_targets(self):
         self.initialized()
         outside = self.home / "builtin.dll"
         outside.write_bytes(b"preserve this original fixture")
@@ -354,10 +354,14 @@ class RuntimeTests(unittest.TestCase):
         destination.parent.mkdir(parents=True)
         destination.symlink_to(outside)
         archive = self.dxvk_archive()
-        with patch.object(runtime, "checked_input", return_value=archive), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(runtime, "checked_input", return_value=archive), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine, contextlib.redirect_stdout(io.StringIO()):
             runtime.install_dxvk(str(archive))
         self.assertFalse(destination.is_symlink())
         self.assertEqual(outside.read_bytes(), b"preserve this original fixture")
+        key = r"HKCU\Software\Wine\AppDefaults\Fusion360.exe\DllOverrides"
+        self.assertEqual(len(wine.call_args_list), 2)
+        self.assertEqual([call.args[2] for call in wine.call_args_list], [key, key])
+        self.assertEqual({call.args[4] for call in wine.call_args_list}, {"d3d11", "dxgi"})
 
     def test_duplicate_archive_entries_are_rejected_before_changing_the_prefix(self):
         self.initialized()

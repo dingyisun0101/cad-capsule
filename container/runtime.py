@@ -402,11 +402,14 @@ def install_dxvk(value):
             destination.unlink()  # Do not follow a Wine builtin DLL symlink.
         destination.write_bytes(data)
     for name in ("d3d11", "dxgi"):
-        if wine("reg", "add", r"HKCU\Software\Wine\DllOverrides", "/v", name,
+        # Limit this CAD graphics choice to Fusion. Identity Manager and other
+        # Windows applications retain their previous library selection.
+        key = r"HKCU\Software\Wine\AppDefaults\Fusion360.exe\DllOverrides"
+        if wine("reg", "add", key, "/v", name,
                 "/d", "native,builtin", "/f", capture=True).returncode:
             raise ValueError("Could not configure DXVK overrides.")
     (state_dir() / "dxvk.json").write_text(json.dumps({"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}) + "\n")
-    print("DXVK D3D11 DLLs installed. Verify GPU rendering separately.")
+    print("DXVK D3D11 DLLs installed; overrides scoped to Fusion360.exe. Verify GPU rendering separately.")
 
 
 def status():
