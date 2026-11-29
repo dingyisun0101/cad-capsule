@@ -147,6 +147,24 @@ fallback versions. Use the paths from `status` to select explicitly if necessary
 ./capsule launch --launcher '/home/capsule/.local/share/cad-capsule/wineprefix/drive_c/users/capsule/AppData/Local/Autodesk/webdeploy/production/VERSION/FusionLauncher.exe'
 ```
 
+If the embedded Home page times out or new-design initialization hangs, an
+optional diagnostic launch disables GPU acceleration in Qt WebEngine and Qt
+Quick. Fully close Fusion and stop its container first, then run:
+
+```sh
+./capsule stop
+./capsule launch --webview-software
+```
+
+This uses Qt's documented `QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu` and
+`QT_QUICK_BACKEND=software` controls for that launch and its child processes.
+It replaces those two variables for the diagnostic process only; it does not
+edit Fusion preferences, CAD graphics settings, or Wine DLL overrides. Omit
+the switch on a subsequent fresh launch to return to the normal environment.
+See [Qt WebEngine hardware acceleration](https://doc.qt.io/qt-6.8/qtwebengine-features.html#hardware-acceleration).
+This is a diagnostic option; it has not been verified to resolve Fusion's
+new-design hang. Rebuild the image after updating the source to add this option.
+
 ## Login round trip
 
 ```text

@@ -370,7 +370,10 @@ def main():
     installer.add_argument("arguments", nargs=argparse.REMAINDER)
     commands.add_parser("dxvk").add_argument("archive")
     commands.add_parser("browser").add_argument("url", nargs="?", default="https://accounts.autodesk.com/")
-    commands.add_parser("launch").add_argument("--launcher")
+    launch_parser = commands.add_parser("launch")
+    launch_parser.add_argument("--launcher")
+    launch_parser.add_argument("--webview-software", action="store_true",
+                               help="Diagnose embedded web/Qt rendering with software rendering.")
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
     commands.add_parser("callback").add_argument("url")
     args = parser.parse_args()
@@ -408,6 +411,8 @@ def main():
             execute("capsule-runtime", "status")
         elif args.command == "launch":
             arguments = ["--launcher", args.launcher] if args.launcher else []
+            if args.webview_software:
+                arguments.append("--webview-software")
             execute("capsule-runtime", "launch", *arguments)
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

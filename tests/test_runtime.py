@@ -193,6 +193,41 @@ class RuntimeTests(unittest.TestCase):
             runtime.launch()
         self.assertEqual(wine.call_args.args, ("start", "/unix", str(shortcut)))
 
+    def test_software_webview_environment_reaches_child_and_does_not_persist(self):
+        program = self.product("original fixture with spaces")
+        commands = self.home / "commands"
+        commands.mkdir()
+        record = self.home / "child-environment.jsonl"
+        receiver = commands / "wine"
+        receiver.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            "keys = ['QTWEBENGINE_CHROMIUM_FLAGS', 'QT_QUICK_BACKEND', 'WINEDLLOVERRIDES', 'WINEPREFIX']\n"
+            "data = {'arguments': sys.argv[1:], 'environment': {key: os.environ.get(key) for key in keys}}\n"
+            "with pathlib.Path(os.environ['CAPSULE_TEST_RECORD']).open('a') as output:\n"
+            "    output.write(json.dumps(data) + '\\n')\n"
+        )
+        receiver.chmod(0o700)
+        before = {p.relative_to(self.prefix): p.read_bytes() for p in self.prefix.rglob('*') if p.is_file()}
+        with patch.dict(os.environ, {"PATH": str(commands) + os.pathsep + os.environ["PATH"],
+                                     "CAPSULE_TEST_RECORD": str(record),
+                                     "QTWEBENGINE_CHROMIUM_FLAGS": "--fixture-original",
+                                     "QT_QUICK_BACKEND": "fixture-original",
+                                     "WINEDLLOVERRIDES": "fixture-original"}), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runtime.main(["launch", "--launcher", str(program), "--webview-software"]), 0)
+            self.assertEqual(runtime.launch(str(program)), 0)
+            self.assertEqual(runtime.wine("--version").returncode, 0)
+            self.assertEqual(os.environ["QTWEBENGINE_CHROMIUM_FLAGS"], "--fixture-original")
+        children = [json.loads(line) for line in record.read_text().splitlines()]
+        self.assertEqual(children[0]["arguments"], [str(program)])
+        self.assertEqual(children[0]["environment"], {
+            "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu", "QT_QUICK_BACKEND": "software",
+            "WINEDLLOVERRIDES": "fixture-original", "WINEPREFIX": str(self.prefix)})
+        for child in children[1:]:
+            self.assertEqual(child["environment"]["QTWEBENGINE_CHROMIUM_FLAGS"], "--fixture-original")
+            self.assertEqual(child["environment"]["QT_QUICK_BACKEND"], "fixture-original")
+        self.assertEqual(before, {p.relative_to(self.prefix): p.read_bytes() for p in self.prefix.rglob('*') if p.is_file()})
+
     def test_bootstrap_success_is_recorded_without_claiming_install_success(self):
         path = self.home / "user supplied installer.exe"
         path.write_bytes(b"MZ test installer fixture")

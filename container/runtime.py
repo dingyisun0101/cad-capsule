@@ -36,8 +36,10 @@ def state_dir():
     return result
 
 
-def wine(*arguments, capture=False, cwd=None, timeout=None):
+def wine(*arguments, capture=False, cwd=None, timeout=None, extra_env=None):
     environment = os.environ.copy()
+    if extra_env:
+        environment.update(extra_env)
     environment["WINEPREFIX"] = str(prefix())
     return subprocess.run(
         ["wine", *map(str, arguments)], env=environment, cwd=cwd,
@@ -301,7 +303,7 @@ def shortcuts():
     return sorted(result, key=lambda path: path.stat().st_mtime, reverse=True)
 
 
-def launch(override=None):
+def launch(override=None, webview_software=False):
     if override:
         path = Path(override).resolve(strict=True)
         if not path.is_relative_to(prefix().resolve()) or path.suffix.lower() not in {".exe", ".lnk"}:
@@ -318,7 +320,14 @@ def launch(override=None):
         else:
             raise ValueError("No installed launcher found. Complete the Windows installation first.")
     arguments = ("start", "/unix", str(path)) if path.suffix.lower() == ".lnk" else (str(path),)
-    return wine(*arguments, cwd=str(path.parent)).returncode
+    environment = None
+    if webview_software:
+        # Qt's documented diagnostic controls affect embedded web/Quick content;
+        # they do not change the application's CAD driver or Wine DLL overrides.
+        environment = {"QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu",
+                       "QT_QUICK_BACKEND": "software"}
+        print("Diagnostic launch: Qt WebEngine and Qt Quick software rendering.", flush=True)
+    return wine(*arguments, cwd=str(path.parent), extra_env=environment).returncode
 
 
 def install_dxvk(value):
@@ -382,7 +391,10 @@ def main(arguments=None):
     install_parser = sub.add_parser("install")
     install_parser.add_argument("installer")
     install_parser.add_argument("arguments", nargs=argparse.REMAINDER)
-    sub.add_parser("launch").add_argument("--launcher")
+    launch_parser = sub.add_parser("launch")
+    launch_parser.add_argument("--launcher")
+    launch_parser.add_argument("--webview-software", action="store_true",
+                               help="Use Qt WebEngine/Quick software rendering for this launch only.")
     args = parser.parse_args(arguments)
     try:
         if args.command == "register":
@@ -392,7 +404,7 @@ def main(arguments=None):
         elif args.command == "install":
             return install(args.installer, args.arguments)
         elif args.command == "launch":
-            return launch(args.launcher)
+            return launch(args.launcher, webview_software=args.webview_software)
         elif args.command == "dxvk":
             install_dxvk(args.value)
         elif args.command == "callback":

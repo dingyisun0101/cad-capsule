@@ -31,6 +31,12 @@ class LauncherTests(unittest.TestCase):
             with patch.dict(os.environ, {"CAPSULE_STATE_DIR": str(path)}), self.assertRaises(ValueError):
                 launcher.state_root()
 
+    def test_software_webview_option_is_forwarded_with_explicit_launcher(self):
+        selected = "/home/capsule/prefix/installed launcher.exe"
+        with patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", "--launcher", selected, "--webview-software"]):
+            self.assertEqual(launcher.main(), 0)
+        execute.assert_called_once_with("capsule-runtime", "launch", "--launcher", selected, "--webview-software")
+
     def test_stages_spaced_installer_name_outside_the_repository(self):
         source = self.root / "official downloader.exe"
         source.write_bytes(b"MZ test fixture")
