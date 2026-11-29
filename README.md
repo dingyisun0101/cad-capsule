@@ -299,7 +299,9 @@ An existing local F3D imported successfully and retained its expected solid volu
 The user subsequently confirmed the replacement chooser works interactively.
 Closing the final document also raises an internal New request in Fusion. The
 bridge cancels that request without showing the chooser; a later explicit New
-still opens it. Temporary diagnostic code was removed after testing.
+still opens it. The palette is explicitly resized after each show: the initial
+constructor size alone left a 94 × 24 browser viewport under Wine, placing Create
+offscreen. Supported docking and size APIs now keep the controls in view. Temporary diagnostic code was removed after testing.
 
 See Autodesk's [palette API](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/Palettes_UM.htm),
 [document intent creation](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/DocumentCreation_Sample.htm),

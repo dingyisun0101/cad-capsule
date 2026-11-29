@@ -359,7 +359,7 @@ def configure_new_design_bridge(launcher, enabled):
                 "author": "Cad Capsule", "supportedOS": "windows"}
     if enabled:
         source.write_bytes(NEW_DESIGN_TEMPLATE.read_bytes())
-        data.update({"version": "0.3", "description": {"": "Choose a design type without the stuck native selector."}})
+        data.update({"version": "0.4", "description": {"": "Choose a design type without the stuck native selector."}})
     data["runOnStartup"] = enabled
     manifest.write_text(json.dumps(data, indent=2) + "\n")
     print("New-design compatibility add-in " + ("enabled" if enabled else "disabled") +

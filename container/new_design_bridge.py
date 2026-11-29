@@ -157,11 +157,17 @@ def show_picker():
                                                False, True, True, 380, 300, True)
         if not picker:
             raise RuntimeError('Cannot create the design chooser')
-        picker.isDockable = False
+        picker.dockingOption = adsk.core.PaletteDockingOptions.PaletteDockOptionsNone
+        picker.setPosition(400, 300)
+        picker.setMinimumSize(420, 360)
         incoming = Incoming()
         picker.incomingFromHTML.add(incoming)
         handlers.append(incoming)
     picker.isVisible = True
+    # In Wine the constructor's requested size left the browser at 94 x 24.
+    # Resize after showing, including when reusing a hidden palette. This
+    # build returns False even when setSize successfully changes the viewport.
+    picker.setSize(420, 360)
     picker.sendInfoToHTML('reset', '')
     record('picker_shown')
 

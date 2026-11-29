@@ -41,6 +41,7 @@ class NewDesignBridgeTests(unittest.TestCase):
         core = types.ModuleType('adsk.core')
         for name in ('ApplicationCommandEventHandler', 'CustomEventHandler', 'HTMLEventHandler', 'DocumentEventHandler'):
             setattr(core, name, object)
+        core.PaletteDockingOptions = types.SimpleNamespace(PaletteDockOptionsNone=0)
         core.DocumentTypes = types.SimpleNamespace(FusionDesignDocumentType=0)
         core.Application = types.SimpleNamespace(get=lambda: self.app)
         fusion = types.ModuleType('adsk.fusion')
@@ -64,7 +65,8 @@ class NewDesignBridgeTests(unittest.TestCase):
         self.assertTrue(args.isCanceled)
         self.deferred.handlers[0].notify(None)
         self.assertTrue(self.picker.isVisible)
-        self.assertFalse(self.picker.isDockable)
+        self.assertEqual(self.picker.dockingOption, 0)
+        self.picker.setSize.assert_called_with(420, 360)
 
     def send(self, action, data=''):
         args = types.SimpleNamespace(action=action, data=data, returnData='')
