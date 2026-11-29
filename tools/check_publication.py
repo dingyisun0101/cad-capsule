@@ -7,7 +7,8 @@ import subprocess
 import sys
 
 ALLOWED = frozenset({
-    "LICENSE", "README.md", "CONTRIBUTING.md", "docs/LEGAL.md", "Containerfile", "capsule",
+    "LICENSE", "README.md", "CONTRIBUTING.md", "docs/LEGAL.md",
+    "docs/TROUBLESHOOTING.md", "docs/VALIDATION.md", "Containerfile", "capsule",
     ".gitignore", ".containerignore", ".dockerignore", ".github/workflows/check.yml",
     "container/session.sh", "container/runtime.py", "container/capsule-browser.desktop",
     "container/capsule-callback.desktop", "tools/check_publication.py",

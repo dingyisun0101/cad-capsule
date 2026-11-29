@@ -80,7 +80,7 @@ def open_display():
 def main():
     if not os.environ.get('DISPLAY'):
         return
-    from Xlib import display, error
+    from Xlib import error
     state = Path(os.environ['HOME']) / '.local/state/cad-capsule'
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (state / 'window-health.lock').open('w') as lock:
@@ -102,7 +102,10 @@ def main():
 
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
-        owns = lambda pid: owned_process(pid, Path(os.environ['WINEPREFIX']))
+        prefix = Path(os.environ['WINEPREFIX'])
+
+        def owns(pid):
+            return owned_process(pid, prefix)
         try:
             while running:
                 enabled = (state / POLICY).is_file()

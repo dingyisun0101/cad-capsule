@@ -156,6 +156,52 @@ class NewDesignBridgeTests(unittest.TestCase):
                 self.bridge.show_picker()
             self.assertEqual(target.read_text(), 'untouched')
 
+    def test_stop_disconnects_all_events_and_can_be_repeated_before_restart(self):
+        self.open_picker()
+        self.bridge.pending = self.bridge.creating = self.bridge.closing_empty = True
+        self.bridge.next_type = 'Part'
+        self.bridge.stop({})
+        for event in (self.starting, self.deferred, self.closed, self.close_finished,
+                      self.picker.incomingFromHTML):
+            self.assertEqual(event.handlers, [])
+        self.assertCountEqual([call.args[0] for call in self.app.unregisterCustomEvent.call_args_list],
+                              [self.bridge.EVENT, self.bridge.CLOSE_EVENT])
+        self.picker.deleteMe.assert_called_once()
+        self.assertIsNone(self.bridge.app)
+        self.assertIsNone(self.bridge.picker)
+        self.assertIsNone(self.bridge.next_type)
+        self.assertFalse(self.bridge.pending or self.bridge.creating or self.bridge.closing_empty)
+
+        self.bridge.stop({})
+        self.picker.deleteMe.assert_called_once()
+        self.bridge.run({})
+        self.bridge.run({})  # Repeated startup must not intercept New twice.
+        self.assertEqual(len(self.starting.handlers), 1)
+        self.open_picker()
+
+    def test_failed_startup_leaves_no_command_interceptor_and_can_be_retried(self):
+        self.bridge.stop({})
+        register = self.app.registerCustomEvent.side_effect
+        self.app.registerCustomEvent.side_effect = [self.deferred, RuntimeError('test registration failure')]
+        self.bridge.run({})
+        for event in (self.starting, self.deferred, self.closed, self.close_finished):
+            self.assertEqual(event.handlers, [])
+        self.assertIsNone(self.bridge.app)
+        self.assertFalse(self.bridge.subscriptions or self.bridge.custom_events)
+
+        self.app.registerCustomEvent.side_effect = register
+        self.bridge.run({})
+        self.open_picker()
+
+    def test_invalid_palette_event_does_not_prevent_other_shutdown_cleanup(self):
+        self.open_picker()
+        with patch.object(self.picker.incomingFromHTML, 'remove', side_effect=RuntimeError('invalid palette')):
+            self.bridge.stop({})
+        for event in (self.starting, self.deferred, self.closed, self.close_finished):
+            self.assertEqual(event.handlers, [])
+        self.picker.deleteMe.assert_called_once()
+        self.assertIsNone(self.bridge.app)
+
 
 if __name__ == '__main__':
     unittest.main()

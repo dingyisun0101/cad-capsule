@@ -11,13 +11,16 @@ import adsk.fusion
 EVENT = 'cad-capsule-new-design-46ee0945'
 PICKER_ID = 'CadCapsuleChooseNewDesign'
 CLOSE_EVENT = EVENT + '-closed'
+PICKER_SIZE = (420, 360)
 CHOICES = {
     'Part': adsk.fusion.DesignIntentTypes.PartDesignIntentType,
     'Assembly': adsk.fusion.DesignIntentTypes.AssemblyDesignIntentType,
     'Hybrid': adsk.fusion.DesignIntentTypes.HybridDesignIntentType,
 }
 ROOT = Path(__file__).resolve().parent
-handlers = []
+# Keep both the SDK events and their Python handlers alive until shutdown.
+subscriptions = []
+custom_events = []
 app = None
 pending = False
 next_type = None
@@ -77,6 +80,7 @@ ready();
 
 
 def record(stage, **values):
+    """Keep a bounded private event log without model or account data."""
     try:
         log = ROOT / 'events.jsonl'
         mode = 'w' if log.exists() and log.stat().st_size > 131072 else 'a'
@@ -84,6 +88,17 @@ def record(stage, **values):
             stream.write(json.dumps({'time': time.time(), 'stage': stage, **values}) + '\n')
     except OSError:
         pass
+
+
+def connect(event, handler):
+    event.add(handler)
+    subscriptions.append((event, handler))
+
+
+def register_event(name, handler):
+    event = app.registerCustomEvent(name)
+    custom_events.append(name)
+    connect(event, handler)
 
 
 class Starting(adsk.core.ApplicationCommandEventHandler):
@@ -159,15 +174,13 @@ def show_picker():
             raise RuntimeError('Cannot create the design chooser')
         picker.dockingOption = adsk.core.PaletteDockingOptions.PaletteDockOptionsNone
         picker.setPosition(400, 300)
-        picker.setMinimumSize(420, 360)
-        incoming = Incoming()
-        picker.incomingFromHTML.add(incoming)
-        handlers.append(incoming)
+        picker.setMinimumSize(*PICKER_SIZE)
+        connect(picker.incomingFromHTML, Incoming())
     picker.isVisible = True
     # In Wine the constructor's requested size left the browser at 94 x 24.
     # Resize after showing, including when reusing a hidden palette. This
     # build returns False even when setSize successfully changes the viewport.
-    picker.setSize(420, 360)
+    picker.setSize(*PICKER_SIZE)
     picker.sendInfoToHTML('reset', '')
     record('picker_shown')
 
@@ -199,35 +212,45 @@ class Deferred(adsk.core.CustomEventHandler):
 
 def run(context):
     global app
+    if app is not None:
+        return
     try:
         app = adsk.core.Application.get()
-        event = app.registerCustomEvent(EVENT)
-        deferred = Deferred()
-        event.add(deferred)
-        starting = Starting()
-        app.userInterface.commandStarting.add(starting)
-        closed = DocumentClosed()
-        app.documentClosed.add(closed)
-        close_finished = CloseFinished()
-        app.registerCustomEvent(CLOSE_EVENT).add(close_finished)
-        handlers.extend([starting, deferred, closed, close_finished])
+        register_event(EVENT, Deferred())
+        connect(app.userInterface.commandStarting, Starting())
+        connect(app.documentClosed, DocumentClosed())
+        register_event(CLOSE_EVENT, CloseFinished())
         record('loaded')
     except Exception:
         record('load_error', traceback=traceback.format_exc())
+        stop(context)
 
 
 def stop(context):
-    global pending, next_type, picker, closing_empty
-    if app and handlers:
-        app.userInterface.commandStarting.remove(handlers[0])
-        app.unregisterCustomEvent(EVENT)
-        app.documentClosed.remove(handlers[2])
-        app.unregisterCustomEvent(CLOSE_EVENT)
-    if picker and picker.isValid:
-        picker.deleteMe()
+    """Disconnect explicitly, including after an incomplete startup."""
+    global app, pending, next_type, picker, creating, closing_empty
+    for event, handler in reversed(subscriptions):
+        try:
+            event.remove(handler)
+        except Exception:
+            # A workspace change can invalidate an old palette's event.
+            record('disconnect_error', traceback=traceback.format_exc())
+    subscriptions.clear()
+    for name in reversed(custom_events):
+        try:
+            app.unregisterCustomEvent(name)
+        except Exception:
+            record('unregister_error', traceback=traceback.format_exc())
+    custom_events.clear()
+    try:
+        if picker and picker.isValid:
+            picker.deleteMe()
+    except Exception:
+        record('palette_cleanup_error', traceback=traceback.format_exc())
+    app = None
     picker = None
-    handlers.clear()
     pending = False
     next_type = None
+    creating = False
     closing_empty = False
     record('stopped')
