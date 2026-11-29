@@ -356,10 +356,10 @@ def configure_new_design_bridge(launcher, enabled):
     else:
         folder.mkdir(parents=True, mode=0o700)
         data = {"autodeskProduct": "Fusion360", "type": "addin", "id": NEW_DESIGN_ID,
-                "author": "Cad Capsule", "description": {"": "Use the native default design instead of the type selector."},
-                "version": "0.1", "supportedOS": "windows"}
+                "author": "Cad Capsule", "supportedOS": "windows"}
     if enabled:
         source.write_bytes(NEW_DESIGN_TEMPLATE.read_bytes())
+        data.update({"version": "0.2", "description": {"": "Choose a design type without the stuck native selector."}})
     data["runOnStartup"] = enabled
     manifest.write_text(json.dumps(data, indent=2) + "\n")
     print("New-design compatibility add-in " + ("enabled" if enabled else "disabled") +
@@ -489,7 +489,7 @@ def main(arguments=None):
     launch_parser.add_argument("--ui-scale", type=float, help="Set private Wine desktop DPI, e.g. 3 for 300%%; persists across launches.")
     design = launch_parser.add_mutually_exclusive_group()
     design.add_argument("--new-design-bridge", dest="new_design_bridge", action="store_const", const=True, default=None,
-                        help="Enable the persistent add-in that routes New to the default design.")
+                        help="Enable the persistent replacement design-type chooser.")
     design.add_argument("--native-new-design", dest="new_design_bridge", action="store_const", const=False,
                         help="Disable the new-design add-in on the next Fusion startup.")
     args = parser.parse_args(arguments)

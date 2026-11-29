@@ -7,10 +7,12 @@ Original orchestration code is licensed under [MIT](LICENSE).
 on one PC on November 28, 2026. Fusion 2706.1.17 runs under Wine Staging 11.23;
 DXVK 3.2 enabled verified viewport image export. Native Part/default-document
 commands, sketch/extrude modeling, and a local F3D export/import round trip passed.
-Existing projects open successfully, but the New interface still reached a stuck
-design-type selector after its bypass preference was enabled. An opt-in command
-bridge has passed automated tests of the generic New command; mouse confirmation
-is pending. This is not a full compatibility claim.** Existing community
+Existing projects open successfully. The native New design-type selector still
+hangs under Wine. An opt-in replacement chooser offers Part, Assembly, and Hybrid;
+all three types and Cancel passed automated tests through its HTML controls.
+The user confirmed that the earlier default-only bridge fixed interactive New.
+Mouse confirmation of the replacement chooser is pending. This is not a full
+compatibility claim.** Existing community
 installers are not bundled or used as a foundation.
 
 ## What is in the project
@@ -267,9 +269,10 @@ A temporary original add-in exercised Fusion's native `NewPartDocumentCommand`
 and `NewSingleDocumentCommand`: each created a valid document and returned to
 `SelectCommand`. Separate API checks created a circle and extruded it into a
 solid with the expected volume, exported a local F3D, and re-imported it with the
-same geometry. No cloud model was created or changed. Actual mouse interaction
-with New Tab, Home, and the selector remains unverified in the final configuration
-because native desktop control was unavailable in the test session. See
+same geometry. No cloud model was created or changed. Native desktop control
+was unavailable in the test session, so tests used Fusion's supported API.
+The user subsequently confirmed interactive New works with the default-only
+bridge; that version skipped type selection. See
 [Autodesk's design creation workflow](https://help.autodesk.com/cloudhelp/ENU/Fusion-Designs/files/ASM-CREATE-DESIGN.htm)
 and [document creation API](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Documents_add.htm).
 The more targeted, optional command bridge can be enabled after rebuilding:
@@ -280,20 +283,29 @@ The more targeted, optional command bridge can be enabled after rebuilding:
 ```
 
 This installs the original MIT-licensed `CadCapsuleNewDesign` add-in in the private
-Fusion profile. It cancels only `NewDocumentCommand` and queues Fusion's native
-`NewSingleDocumentCommand`, which creates the configured default design without
-the type selector. The replacement runs on a later main-thread event, outside
-the canceled command callback. Open Project and explicit Part/Assembly/Hybrid
-commands keep their native behavior. This changes generic New into default-design
-creation; choose the desired default type in Fusion Preferences.
+Fusion profile. It cancels `NewDocumentCommand` and displays a small local HTML
+palette with Part, Assembly, and Hybrid choices, plus Create and Cancel. Create
+queues a later main-thread event, creates a document, and sets its selected design
+intent through the supported API. The bridge allows the internal New request
+raised by document creation, preventing recursion. It does not modify vendor
+binaries or load a remote webpage.
 
-The bridge intercepted generic New requests made through both `CommandDefinition.execute`
-and `Commands.Start`; each produced one valid document and returned to
-`SelectCommand`. Actual mouse entry points still require confirmation. See
-[command cancellation](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_UserInterface_commandStarting.htm)
+The palette avoids the native selector's command-dialog lifecycle and also works
+without an open document. In the installed application, automated tests selected
+each type and clicked the original HTML Create control through Fusion's palette
+API. Each created exactly one valid document with the matching design intent
+and returned to `SelectCommand`. The HTML Cancel control created no document.
+An existing local F3D imported successfully and retained its expected solid volume.
+Temporary diagnostic code was removed after testing. These API tests do not
+establish that every mouse entry point works; that confirmation is pending.
+
+See Autodesk's [palette API](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/Palettes_UM.htm),
+[document intent creation](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/DocumentCreation_Sample.htm),
+[command cancellation](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_UserInterface_commandStarting.htm),
 and [deferred custom events](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Application_fireCustomEvent.htm).
-There is no network listener or background polling in this add-in. Its private
-diagnostic log contains event names and timestamps, not model data.
+The add-in has no network listener. Its private diagnostic log records event names,
+selected design types, and timestamps, with error tracebacks if a call fails;
+it does not record model contents or account information.
 
 Enabling persists across launches. To disable it, close Fusion and run:
 
