@@ -36,10 +36,9 @@ class Starting(adsk.core.ApplicationCommandEventHandler):
             record('generic_new_canceled')
             if not pending:
                 pending = True
-                # Some installed API versions return None on successful queueing.
-                if app.fireCustomEvent(EVENT) is False:
-                    pending = False
-                    record('queue_failed')
+                # While canceling New, this build reports False even when the
+                # event is delivered. The callback is the delivery evidence.
+                app.fireCustomEvent(EVENT)
         except Exception:
             pending = False
             record('starting_error', traceback=traceback.format_exc())

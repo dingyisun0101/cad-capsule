@@ -48,16 +48,21 @@ class NewDesignBridgeTests(unittest.TestCase):
         self.addCleanup(self.bridge.stop, {})
 
     def test_generic_new_is_canceled_and_replacement_is_deferred(self):
-        args = types.SimpleNamespace(commandId='NewDocumentCommand', isCanceled=False)
-        with patch.object(self.bridge, 'record') as record:
-            self.starting.handlers[0].notify(args)
-            self.assertTrue(args.isCanceled)
-            self.command.execute.assert_not_called()
-            self.app.fireCustomEvent.assert_called_once_with(self.bridge.EVENT)
-            self.assertNotIn('queue_failed', [call.args[0] for call in record.call_args_list])
-            self.deferred.handlers[0].notify(None)
-        self.command.execute.assert_called_once_with()
-        self.assertFalse(self.bridge.pending)
+        for result in (None, False):
+            with self.subTest(queue_return=result):
+                self.app.fireCustomEvent.reset_mock()
+                self.command.execute.reset_mock()
+                self.app.fireCustomEvent.return_value = result
+                args = types.SimpleNamespace(commandId='NewDocumentCommand', isCanceled=False)
+                with patch.object(self.bridge, 'record') as record:
+                    self.starting.handlers[0].notify(args)
+                    self.assertTrue(args.isCanceled)
+                    self.command.execute.assert_not_called()
+                    self.app.fireCustomEvent.assert_called_once_with(self.bridge.EVENT)
+                    self.assertNotIn('queue_failed', [call.args[0] for call in record.call_args_list])
+                    self.deferred.handlers[0].notify(None)
+                self.command.execute.assert_called_once_with()
+                self.assertFalse(self.bridge.pending)
 
     def test_open_and_other_design_commands_are_unchanged(self):
         for command_id in ('OpenCommandNew', 'NewFromLocalCommand', 'NewSingleDocumentCommand',
