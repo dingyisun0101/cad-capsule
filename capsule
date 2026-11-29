@@ -372,8 +372,11 @@ def main():
     commands.add_parser("browser").add_argument("url", nargs="?", default="https://accounts.autodesk.com/")
     launch_parser = commands.add_parser("launch")
     launch_parser.add_argument("--launcher")
-    launch_parser.add_argument("--webview-software", action="store_true",
-                               help="Diagnose embedded web/Qt rendering with software rendering.")
+    webview = launch_parser.add_mutually_exclusive_group()
+    webview.add_argument("--webview-software", action="store_true",
+                         help="Diagnose embedded web/Qt rendering with software rendering.")
+    webview.add_argument("--webview-wine", action="store_true",
+                         help="Use Qt OpenGL and disable the embedded Windows browser sandbox for this launch.")
     launch_parser.add_argument("--ui-scale", type=float, default=os.environ.get("CAPSULE_UI_SCALE"),
                                help="Qt UI scale, e.g. 1.5 for 150%%; defaults to CAPSULE_UI_SCALE.")
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
@@ -417,6 +420,8 @@ def main():
             arguments = ["--launcher", args.launcher] if args.launcher else []
             if args.webview_software:
                 arguments.append("--webview-software")
+            if args.webview_wine:
+                arguments.append("--webview-wine")
             if args.ui_scale is not None:
                 arguments.extend(["--ui-scale", format(args.ui_scale, "g")])
             execute("capsule-runtime", "launch", *arguments)

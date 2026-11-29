@@ -319,7 +319,9 @@ def configure_fusion_cpp_runtime():
         raise ValueError("Cannot configure Fusion's installed C++ runtime.")
 
 
-def launch(override=None, webview_software=False, ui_scale=None):
+def launch(override=None, webview_software=False, ui_scale=None, webview_wine=False):
+    if webview_software and webview_wine:
+        raise ValueError("Choose one embedded browser rendering mode.")
     if ui_scale is not None and not 0.5 <= ui_scale <= 4.0:
         raise ValueError("UI scale must be between 0.5 and 4.0.")
     if override:
@@ -346,6 +348,16 @@ def launch(override=None, webview_software=False, ui_scale=None):
         environment = {"QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu",
                        "QT_QUICK_BACKEND": "software"}
         print("Diagnostic launch: Qt WebEngine and Qt Quick software rendering.", flush=True)
+    elif webview_wine:
+        # In the verified Wine setup, Chromium's Windows sandbox prevented
+        # renderer startup. OpenGL avoids unsupported WineD3D shared textures.
+        # Keep this explicit and process-local: the rootless container remains
+        # isolated, but the embedded browser loses its Windows sandbox layer.
+        environment = {"QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu",
+                       "QTWEBENGINE_DISABLE_SANDBOX": "1",
+                       "QSG_RHI_BACKEND": "opengl", "QT_OPENGL": "desktop",
+                       "QT_QUICK_BACKEND": ""}
+        print("Wine webview compatibility: Qt OpenGL; embedded Windows browser sandbox disabled.", flush=True)
     if ui_scale is not None:
         environment["QT_SCALE_FACTOR"] = format(ui_scale, "g")
     return wine(*arguments, cwd=str(path.parent), extra_env=environment or None).returncode
@@ -414,8 +426,11 @@ def main(arguments=None):
     install_parser.add_argument("arguments", nargs=argparse.REMAINDER)
     launch_parser = sub.add_parser("launch")
     launch_parser.add_argument("--launcher")
-    launch_parser.add_argument("--webview-software", action="store_true",
-                               help="Use Qt WebEngine/Quick software rendering for this launch only.")
+    webview = launch_parser.add_mutually_exclusive_group()
+    webview.add_argument("--webview-software", action="store_true",
+                         help="Use Qt WebEngine/Quick software rendering for this launch only.")
+    webview.add_argument("--webview-wine", action="store_true",
+                         help="Use Qt OpenGL and disable the embedded Windows browser sandbox for this launch.")
     launch_parser.add_argument("--ui-scale", type=float, help="Qt UI scale for this launch, e.g. 1.5 for 150%%.")
     args = parser.parse_args(arguments)
     try:
@@ -426,7 +441,8 @@ def main(arguments=None):
         elif args.command == "install":
             return install(args.installer, args.arguments)
         elif args.command == "launch":
-            return launch(args.launcher, webview_software=args.webview_software, ui_scale=args.ui_scale)
+            return launch(args.launcher, webview_software=args.webview_software,
+                          ui_scale=args.ui_scale, webview_wine=args.webview_wine)
         elif args.command == "dxvk":
             install_dxvk(args.value)
         elif args.command == "callback":

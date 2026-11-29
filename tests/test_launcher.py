@@ -31,11 +31,18 @@ class LauncherTests(unittest.TestCase):
             with patch.dict(os.environ, {"CAPSULE_STATE_DIR": str(path)}), self.assertRaises(ValueError):
                 launcher.state_root()
 
-    def test_software_webview_option_is_forwarded_with_explicit_launcher(self):
+    def test_webview_modes_are_forwarded_with_explicit_launcher(self):
         selected = "/home/capsule/prefix/installed launcher.exe"
-        with patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", "--launcher", selected, "--webview-software", "--ui-scale", "1.5"]):
-            self.assertEqual(launcher.main(), 0)
-        execute.assert_called_once_with("capsule-runtime", "launch", "--launcher", selected, "--webview-software", "--ui-scale", "1.5")
+        for mode in ("--webview-software", "--webview-wine"):
+            with self.subTest(mode=mode), patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", "--launcher", selected, mode, "--ui-scale", "1.5"]):
+                self.assertEqual(launcher.main(), 0)
+            execute.assert_called_once_with("capsule-runtime", "launch", "--launcher", selected, mode, "--ui-scale", "1.5")
+
+    def test_conflicting_webview_modes_do_not_start_a_container(self):
+        with patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", "--webview-software", "--webview-wine"]), patch("sys.stderr"), self.assertRaises(SystemExit) as result:
+            launcher.main()
+        self.assertEqual(result.exception.code, 2)
+        execute.assert_not_called()
 
     def test_invalid_ui_scale_does_not_start_a_container(self):
         for value in ("nan", "inf", "0", "4.1"):

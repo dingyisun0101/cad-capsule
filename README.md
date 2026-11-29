@@ -185,6 +185,31 @@ Scaling can be combined with `--webview-software`. It applies to the launched
 Qt application and its children, leaving the host desktop and Chrome settings
 unchanged. See [Qt high-DPI scaling](https://doc.qt.io/qt-6/highdpi.html#qt-scale-factor).
 
+For a blank embedded Home page or data panel on the tested Wine setup, use the
+separate Wine browser compatibility mode. Close Fusion before restarting:
+
+```sh
+./capsule stop
+./capsule launch --webview-wine --ui-scale 1.5
+```
+
+This mode selects Qt's OpenGL compositor with `QSG_RHI_BACKEND=opengl` and
+`QT_OPENGL=desktop`, clears `QT_QUICK_BACKEND`, and disables Chromium GPU
+acceleration. It also sets `QTWEBENGINE_DISABLE_SANDBOX=1`: the embedded
+browser's Windows sandbox prevented renderer startup in the local Wine test.
+**The embedded browser therefore loses that additional isolation layer.**
+The mode is opt-in and applies only to that launch and its children; container
+isolation, the CAD graphics driver, and host Chrome settings are unchanged.
+It cannot be combined with `--webview-software`. Omit it on a fresh launch to
+restore the inherited environment. See Qt's
+[sandbox controls](https://doc.qt.io/qt-6.8/qtwebengine-platform-notes.html#sandboxing-support)
+and [graphics backend controls](https://doc.qt.io/qt-6.8/qtwebengine-features.html#changing-the-graphics-api-backend-in-qt).
+
+In the actual installation test, this combination let Home finish loading and
+reach its ready state, with renderer threads running and no shared-DXGI-texture
+errors. Qt reported OpenGL. Visual confirmation of the Home panel and left
+stripe is still pending. No vendor binaries were modified or redistributed.
+
 ## Login round trip
 
 ```text
