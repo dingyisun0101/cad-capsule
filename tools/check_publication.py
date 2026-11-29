@@ -12,6 +12,7 @@ ALLOWED = frozenset({
     "container/session.sh", "container/runtime.py", "container/capsule-browser.desktop",
     "container/capsule-callback.desktop", "tools/check_publication.py",
     "tests/test_runtime.py", "tests/test_launcher.py", "tests/test_publication.py",
+    "host/browser_bridge.py", "tests/test_browser_bridge.py",
 })
 SECRETS = [
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),

@@ -109,8 +109,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn("shell", run.call_args.kwargs)
 
     def test_single_and_double_slash_callback_forms_are_preserved(self):
-        for uri in ("adskidmgr:/login?code=EXAMPLE", "adskidmgr://login?code=EXAMPLE"):
-            self.assertEqual(runtime.validate_url(uri, {"adskidmgr"}), uri)
+        for uri in ("adskidmgr:/login?code=EXAMPLE", "adskidmgr://login?code=EXAMPLE", "adsk.idmgr:/login?code=EXAMPLE"):
+            self.assertEqual(runtime.validate_url(uri, runtime.CALLBACK_SCHEMES), uri)
 
     def test_callback_requires_registration_in_the_existing_prefix(self):
         with patch.object(runtime, "wine") as wine:
@@ -196,7 +196,7 @@ class RuntimeTests(unittest.TestCase):
             "XDG_CONFIG_DIRS": str(empty),
             "XDG_DATA_DIRS": str(empty),
         }
-        for scheme, expected in (("adskidmgr", "capsule-callback.desktop"), ("https", "capsule-browser.desktop")):
+        for scheme, expected in (("adskidmgr", "capsule-callback.desktop"), ("adsk.idmgr", "capsule-callback.desktop"), ("https", "capsule-browser.desktop")):
             result = subprocess.run(["xdg-mime", "query", "default", f"x-scheme-handler/{scheme}"],
                                     env=environment, check=True, capture_output=True, text=True)
             self.assertEqual(result.stdout.strip(), expected)

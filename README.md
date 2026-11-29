@@ -13,8 +13,8 @@ installers are not bundled or used as a foundation.
 
 - A rootless Podman launcher and Ubuntu 24.04 container recipe.
 - Upstream Wine packages and a native Linux Firefox package from Mozilla's APT
-  repository. Firefox is the initial freely licensed browser candidate; Chrome
-  integration is not implemented in this first version.
+  repository. Firefox is the initial freely licensed browser candidate; an
+  optional host Chrome relay is available for browser-based sign-in.
 - A private D-Bus session and container-local browser/protocol associations.
 - A persistent home and Wine prefix for the Windows streaming installer, all
   subsequently downloaded components, login state, and application updates.
@@ -161,12 +161,48 @@ Windows protocol registration and the same prefix. It does not guess Identity
 Manager arguments, decode the callback, or write callback URLs to relay files.
 The application itself may retain authentication data in its private profile.
 
-The browser has a dedicated profile and private D-Bus. The host home, host D-Bus,
-and host desktop portal are not mounted. A browser confirmation to open the
+The internal browser has a dedicated profile and private D-Bus. The host home,
+host D-Bus, and host desktop portal are not mounted. A browser confirmation to open the
 registered application is expected. There is no Windows browser requirement.
 Custom protocol routing follows the
 [Freedesktop scheme-handler convention](https://specifications.freedesktop.org/shared-mime-info/latest/ar01s02.html);
 Autodesk documents the [Identity Manager callback](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Browser-Sign-in-Open-Product-Troubleshooting-Guide-for-Desktop.html).
+
+### Use your existing host Chrome
+
+```sh
+./capsule host-browser enable
+./capsule launch
+```
+
+This opt-in mode opens browser requests in the host's existing Google Chrome
+session. Chrome keeps its profile on the host. A private Unix socket forwards
+browser requests; the host D-Bus and Chrome profile are not mounted into the
+container. If Wine supplies Identity Manager's installed `html/sign_in.html`
+page, only that page's path is mapped to the same private file on the host.
+Arbitrary file URLs are rejected. Web URLs and authentication parameters are
+passed as single arguments without a shell and are not logged by the relay.
+
+Enabling this mode installs a user-local desktop handler for both `adskidmgr:`
+and `adsk.idmgr:`. Chrome's **Open Cad Capsule — Autodesk sign-in** confirmation
+returns the complete callback to the running container, then to the vendor's
+existing Windows registration. The wrapper does not invent Identity Manager
+arguments or start a stopped container with a stale login callback. Begin each
+attempt from Fusion; a previously opened login page may have expired.
+
+`CAPSULE_CHROME` can name another installed Chrome executable. Run the launcher
+from your desktop session so the host relay has that session's environment.
+The return handler records the checkout and private state location; re-enable
+the mode if you move the checkout. To return to the internal browser and restore
+previous host protocol handlers:
+
+```sh
+./capsule host-browser disable
+```
+
+This mode intentionally uses the host browser rather than a contained browser.
+It does not make a full Fusion login successful by itself; verify the actual
+browser return and authenticated application state after signing in.
 
 ## Data and snapshots
 

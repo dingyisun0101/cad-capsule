@@ -97,6 +97,38 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue((saved / "home/link").is_symlink())
         self.assertEqual(json.loads((saved / "snapshot.json").read_text())["image_id"], "sha256:example")
 
+    def test_host_callback_preserves_uri_and_does_not_start_a_container(self):
+        uri = "adskidmgr:/login?code=EXAMPLE&state=a%26b%3D1;$(example)"
+        with patch.object(launcher, "inspect", return_value={"State": {"Running": True}}), patch.object(launcher, "engine") as engine, patch.object(launcher, "up") as up:
+            launcher.host_callback(uri)
+        self.assertEqual(engine.call_args.args, ("exec", launcher.NAME, "capsule-runtime", "callback", uri))
+        self.assertTrue(engine.call_args.kwargs["capture_output"])
+        up.assert_not_called()
+        with patch.object(launcher, "inspect", return_value=None), patch.object(launcher, "engine") as engine, self.assertRaises(ValueError):
+            launcher.host_callback(uri)
+        engine.assert_not_called()
+
+    def test_host_browser_enable_disable_preserves_other_associations(self):
+        config_home = self.root / "config"
+        data_home = self.root / "data"
+        config_home.mkdir()
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_home), "XDG_DATA_HOME": str(data_home)}), patch.object(launcher, "inspect", return_value=None), patch.object(launcher.shutil, "which", return_value="/test/chrome"), patch("builtins.print"):
+            with patch.object(launcher, "run", return_value=subprocess.CompletedProcess([], 0, stdout="previous.desktop\n")):
+                launcher.configure_host_browser(True)
+            settings = json.loads((launcher.state_root() / "host-browser.json").read_text())
+            desktop = Path(settings["desktop_file"])
+            self.assertIn("%u", desktop.read_text())
+            self.assertIn("x-scheme-handler/adsk.idmgr", desktop.read_text())
+            (config_home / "mimeapps.list").write_text(f"[Default Applications]\nx-scheme-handler/adskidmgr={desktop.name};\nx-scheme-handler/https=google-chrome.desktop;\n")
+            with patch.object(launcher, "run", return_value=subprocess.CompletedProcess([], 0, stdout=desktop.name + "\n")) as run:
+                launcher.configure_host_browser(False)
+            restore = [call.args[0] for call in run.call_args_list if call.args[0][1] == "default"]
+            self.assertEqual(len(restore), 2)
+            self.assertTrue(all(call[2] == "previous.desktop" for call in restore))
+            self.assertIn("google-chrome.desktop", (config_home / "mimeapps.list").read_text())
+            self.assertNotIn(desktop.name, (config_home / "mimeapps.list").read_text())
+            self.assertFalse(desktop.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

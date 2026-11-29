@@ -4,4 +4,4 @@ Name=Cad Capsule Login Callback
 Exec=/usr/local/bin/capsule-callback %u
 Terminal=false
 NoDisplay=true
-MimeType=x-scheme-handler/adskidmgr;
+MimeType=x-scheme-handler/adskidmgr;x-scheme-handler/adsk.idmgr;

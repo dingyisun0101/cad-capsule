@@ -10,15 +10,17 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 import urllib.request
 
 
 CALLBACK_KEY = r"HKCR\adskidmgr\shell\open\command"
+CALLBACK_SCHEMES = {"adskidmgr", "adsk.idmgr"}
 
 
 def home():
@@ -53,9 +55,9 @@ def register():
         config.read(path)
     if not config.has_section("Default Applications"):
         config.add_section("Default Applications")
-    for scheme in ("http", "https", "adskidmgr"):
+    for scheme in ("http", "https", *sorted(CALLBACK_SCHEMES)):
         config["Default Applications"][f"x-scheme-handler/{scheme}"] = (
-            "capsule-callback.desktop;" if scheme == "adskidmgr"
+            "capsule-callback.desktop;" if scheme in CALLBACK_SCHEMES
             else "capsule-browser.desktop;"
         )
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,13 +169,16 @@ def validate_url(value, schemes):
     return value  # Never decode or reconstruct an OAuth callback.
 
 
-def callback_registered():
-    return wine("reg", "query", CALLBACK_KEY, "/ve", capture=True).returncode == 0
+def callback_registered(scheme="adskidmgr"):
+    if scheme not in CALLBACK_SCHEMES:
+        raise ValueError("Unsupported callback protocol.")
+    key = rf"HKCR\{scheme}\shell\open\command"
+    return wine("reg", "query", key, "/ve", capture=True).returncode == 0
 
 
 def callback(value):
-    value = validate_url(value, {"adskidmgr"})
-    if not (prefix() / "system.reg").is_file() or not callback_registered():
+    value = validate_url(value, CALLBACK_SCHEMES)
+    if not (prefix() / "system.reg").is_file() or not callback_registered(urlsplit(value).scheme.lower()):
         raise ValueError("No Autodesk callback registration in this Wine prefix. Finish installation first.")
     # ShellExecute uses the installed Windows protocol command and its arguments.
     # In particular, do not guess Identity Manager's command-line syntax.
@@ -182,7 +187,25 @@ def callback(value):
 
 
 def browser(value):
-    value = validate_url(value, {"https", "http"})
+    value = validate_url(value, {"https", "http", "file"})
+    parsed = urlsplit(value)
+    if parsed.scheme.lower() == "file":
+        path = Path(unquote(parsed.path)).resolve(strict=True)
+        if parsed.netloc not in {"", "localhost"} or not path.is_relative_to(prefix().resolve()) or not path.is_file() or path.parts[-3:] != ("Autodesk Identity Manager", "html", "sign_in.html"):
+            raise ValueError("Only the installed Autodesk sign-in page may be opened as a file.")
+    config = home() / ".config/cad-capsule/browser.json"
+    mode = json.loads(config.read_text()).get("mode", "internal") if config.exists() else "internal"
+    if mode == "host-chrome":
+        path = Path(os.environ["XDG_RUNTIME_DIR"]) / "host-browser.sock"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(str(path))
+            client.sendall(json.dumps({"url": value}).encode() + b"\n")
+            if client.recv(16) != b"OK\n":
+                raise ValueError("Host Chrome relay rejected the request.")
+        return
+    if mode != "internal":
+        raise ValueError("Unsupported browser mode.")
     profile = home() / ".local/share/cad-capsule/browser"
     profile.mkdir(parents=True, exist_ok=True, mode=0o700)
     # The private D-Bus and profile keep remoting within this container.
@@ -304,6 +327,7 @@ def status():
         "shortcuts": list(map(str, shortcuts())),
         "streamer_logs": list(map(str, prefix().glob("drive_c/users/*/AppData/Local/Autodesk/autodesk.webdeploy.streamer.log"))),
         "callback_registered": callback_registered() if (prefix() / "system.reg").exists() else False,
+        "browser_mode": json.loads((home() / ".config/cad-capsule/browser.json").read_text()).get("mode", "internal") if (home() / ".config/cad-capsule/browser.json").exists() else "internal",
         "installation_verified": False,
         "note": "Bootstrap exit and file presence are not installation or login verification.",
     }
