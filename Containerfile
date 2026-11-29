@@ -27,6 +27,7 @@ RUN groupadd --gid 1000 capsule && useradd --uid 1000 --gid 1000 --create-home -
 COPY container/runtime.py /usr/local/lib/cad-capsule/runtime.py
 COPY container/session.sh /usr/local/bin/capsule-session
 COPY container/*.desktop /usr/local/share/applications/
+COPY container/new_design_bridge.py /usr/local/share/cad-capsule/addins/CadCapsuleNewDesign.py
 COPY LICENSE /usr/local/share/cad-capsule/LICENSE
 RUN chmod 755 /usr/local/lib/cad-capsule/runtime.py /usr/local/bin/capsule-session && \
     ln -s /usr/local/lib/cad-capsule/runtime.py /usr/local/bin/capsule-runtime && \

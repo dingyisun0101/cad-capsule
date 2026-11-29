@@ -20,6 +20,8 @@ import urllib.request
 
 
 CALLBACK_SCHEMES = {"adskidmgr", "adsk.idmgr"}
+NEW_DESIGN_ID = "46ee0945-92aa-4143-b872-7641df844189"
+NEW_DESIGN_TEMPLATE = Path("/usr/local/share/cad-capsule/addins/CadCapsuleNewDesign.py")
 
 
 def home():
@@ -328,7 +330,43 @@ def configure_ui_scale(scale):
     print(f"Wine desktop UI scale: {scale:.0%} ({dpi} DPI). Restart existing Wine applications to apply.", flush=True)
 
 
-def launch(override=None, webview_software=False, ui_scale=None, webview_wine=False):
+def configure_new_design_bridge(launcher, enabled):
+    users = prefix() / "drive_c/users"
+    if launcher.is_relative_to(users):
+        username = launcher.relative_to(users).parts[0]
+    else:
+        names = {p.relative_to(users).parts[0] for p in users.glob(
+            "*/AppData/Local/Autodesk/webdeploy/production/*/Fusion360.exe")}
+        if len(names) != 1:
+            raise ValueError("Cannot select a unique Fusion profile for the new-design add-in.")
+        username = names.pop()
+    folder = users / username / "AppData/Roaming/Autodesk/Autodesk Fusion 360/API/AddIns/CadCapsuleNewDesign"
+    if not folder.resolve().is_relative_to(prefix().resolve()):
+        raise ValueError("New-design add-in folder must remain inside the private prefix.")
+    manifest = folder / "CadCapsuleNewDesign.manifest"
+    source = folder / "CadCapsuleNewDesign.py"
+    if folder.exists():
+        if manifest.is_symlink() or source.is_symlink() or not manifest.is_file():
+            raise ValueError("Refusing to replace an unrecognized new-design add-in.")
+        data = json.loads(manifest.read_text())
+        if data.get("id") != NEW_DESIGN_ID:
+            raise ValueError("Refusing to replace an unrelated new-design add-in.")
+    elif not enabled:
+        return
+    else:
+        folder.mkdir(parents=True, mode=0o700)
+        data = {"autodeskProduct": "Fusion360", "type": "addin", "id": NEW_DESIGN_ID,
+                "author": "Cad Capsule", "description": {"": "Use the native default design instead of the type selector."},
+                "version": "0.1", "supportedOS": "windows"}
+    if enabled:
+        source.write_bytes(NEW_DESIGN_TEMPLATE.read_bytes())
+    data["runOnStartup"] = enabled
+    manifest.write_text(json.dumps(data, indent=2) + "\n")
+    print("New-design compatibility add-in " + ("enabled" if enabled else "disabled") +
+          "; restart Fusion to apply.", flush=True)
+
+
+def launch(override=None, webview_software=False, ui_scale=None, webview_wine=False, new_design_bridge=None):
     if webview_software and webview_wine:
         raise ValueError("Choose one embedded browser rendering mode.")
     if ui_scale is not None and not 0.5 <= ui_scale <= 4.0:
@@ -348,6 +386,8 @@ def launch(override=None, webview_software=False, ui_scale=None, webview_wine=Fa
             raise ValueError("Multiple installed versions found. Use status, then launch --launcher PATH.")
         else:
             raise ValueError("No installed launcher found. Complete the Windows installation first.")
+    if new_design_bridge is not None:
+        configure_new_design_bridge(path, new_design_bridge)
     configure_fusion_cpp_runtime()
     arguments = ("start", "/unix", str(path)) if path.suffix.lower() == ".lnk" else (str(path),)
     environment = {}
@@ -447,6 +487,11 @@ def main(arguments=None):
     webview.add_argument("--webview-wine", action="store_true",
                          help="Use Qt OpenGL and disable the embedded Windows browser sandbox for this launch.")
     launch_parser.add_argument("--ui-scale", type=float, help="Set private Wine desktop DPI, e.g. 3 for 300%%; persists across launches.")
+    design = launch_parser.add_mutually_exclusive_group()
+    design.add_argument("--new-design-bridge", dest="new_design_bridge", action="store_const", const=True, default=None,
+                        help="Enable the persistent add-in that routes New to the default design.")
+    design.add_argument("--native-new-design", dest="new_design_bridge", action="store_const", const=False,
+                        help="Disable the new-design add-in on the next Fusion startup.")
     args = parser.parse_args(arguments)
     try:
         if args.command == "register":
@@ -457,7 +502,8 @@ def main(arguments=None):
             return install(args.installer, args.arguments)
         elif args.command == "launch":
             return launch(args.launcher, webview_software=args.webview_software,
-                          ui_scale=args.ui_scale, webview_wine=args.webview_wine)
+                          ui_scale=args.ui_scale, webview_wine=args.webview_wine,
+                          new_design_bridge=args.new_design_bridge)
         elif args.command == "dxvk":
             install_dxvk(args.value)
         elif args.command == "callback":

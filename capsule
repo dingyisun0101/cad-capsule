@@ -379,6 +379,11 @@ def main():
                          help="Use Qt OpenGL and disable the embedded Windows browser sandbox for this launch.")
     launch_parser.add_argument("--ui-scale", type=float, default=os.environ.get("CAPSULE_UI_SCALE"),
                                help="Private Wine desktop scale, e.g. 3 for 300%%; persists; defaults to CAPSULE_UI_SCALE.")
+    design = launch_parser.add_mutually_exclusive_group()
+    design.add_argument("--new-design-bridge", dest="new_design_bridge", action="store_const", const=True, default=None,
+                        help="Enable the persistent default-design compatibility add-in.")
+    design.add_argument("--native-new-design", dest="new_design_bridge", action="store_const", const=False,
+                        help="Disable the new-design compatibility add-in on restart.")
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
     commands.add_parser("callback").add_argument("url")
     args = parser.parse_args()
@@ -424,6 +429,8 @@ def main():
                 arguments.append("--webview-wine")
             if args.ui_scale is not None:
                 arguments.extend(["--ui-scale", format(args.ui_scale, "g")])
+            if args.new_design_bridge is not None:
+                arguments.append("--new-design-bridge" if args.new_design_bridge else "--native-new-design")
             execute("capsule-runtime", "launch", *arguments)
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

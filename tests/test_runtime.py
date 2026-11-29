@@ -50,6 +50,31 @@ class RuntimeTests(unittest.TestCase):
         (folder / "appwiz.cpl").write_bytes(metadata)
         return self.home / "runner", name
 
+    def test_new_design_addin_can_be_enabled_and_disabled_without_changing_other_files(self):
+        launcher = self.product("test-version")
+        template = ROOT / "container/new_design_bridge.py"
+        with patch.object(runtime, "NEW_DESIGN_TEMPLATE", template), contextlib.redirect_stdout(io.StringIO()):
+            runtime.configure_new_design_bridge(launcher, True)
+            folder = self.prefix / "drive_c/users/capsule/AppData/Roaming/Autodesk/Autodesk Fusion 360/API/AddIns/CadCapsuleNewDesign"
+            manifest = folder / "CadCapsuleNewDesign.manifest"
+            self.assertTrue(json.loads(manifest.read_text())["runOnStartup"])
+            self.assertEqual((folder / "CadCapsuleNewDesign.py").read_bytes(), template.read_bytes())
+            sentinel = folder / "events.jsonl"
+            sentinel.write_text("preserve diagnostic history")
+            runtime.configure_new_design_bridge(launcher, False)
+            self.assertFalse(json.loads(manifest.read_text())["runOnStartup"])
+            self.assertEqual(sentinel.read_text(), "preserve diagnostic history")
+
+    def test_new_design_addin_refuses_to_replace_an_unrelated_addin(self):
+        launcher = self.product("test-version")
+        folder = self.prefix / "drive_c/users/capsule/AppData/Roaming/Autodesk/Autodesk Fusion 360/API/AddIns/CadCapsuleNewDesign"
+        folder.mkdir(parents=True)
+        manifest = folder / "CadCapsuleNewDesign.manifest"
+        manifest.write_text('{"id":"unrelated-original-fixture"}')
+        with self.assertRaises(ValueError):
+            runtime.configure_new_design_bridge(launcher, True)
+        self.assertEqual(json.loads(manifest.read_text())["id"], "unrelated-original-fixture")
+
     def component_response(self, payload):
         class Response(io.BytesIO):
             def geturl(self):

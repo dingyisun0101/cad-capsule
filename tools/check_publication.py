@@ -13,6 +13,7 @@ ALLOWED = frozenset({
     "container/capsule-callback.desktop", "tools/check_publication.py",
     "tests/test_runtime.py", "tests/test_launcher.py", "tests/test_publication.py",
     "host/browser_bridge.py", "tests/test_browser_bridge.py",
+    "container/new_design_bridge.py", "tests/test_new_design_bridge.py",
 })
 SECRETS = [
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),

@@ -3,6 +3,7 @@
 !Containerfile
 !container/
 !container/runtime.py
+!container/new_design_bridge.py
 !container/session.sh
 !container/capsule-browser.desktop
 !container/capsule-callback.desktop

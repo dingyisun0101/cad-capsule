@@ -7,8 +7,10 @@ Original orchestration code is licensed under [MIT](LICENSE).
 on one PC on November 28, 2026. Fusion 2706.1.17 runs under Wine Staging 11.23;
 DXVK 3.2 enabled verified viewport image export. Native Part/default-document
 commands, sketch/extrude modeling, and a local F3D export/import round trip passed.
-The design-type selector still needs an interactive retest; New Tab is configured
-to bypass it. This is not a full compatibility claim.** Existing community
+Existing projects open successfully, but the New interface still reached a stuck
+design-type selector after its bypass preference was enabled. An opt-in command
+bridge has passed automated tests of the generic New command; mouse confirmation
+is pending. This is not a full compatibility claim.** Existing community
 installers are not bundled or used as a foundation.
 
 ## What is in the project
@@ -189,7 +191,7 @@ out and the left panel remained blank. Rebuild the image after updating the
 source to add these options.
 
 For small text and controls on a high-resolution display, use
-`./capsule launch --ui-scale 2` for 200% Wine desktop UI scaling. The supported range is
+`./capsule launch --ui-scale 1.75` for 175% Wine desktop UI scaling. The supported range is
 0.5–4.0. `CAPSULE_UI_SCALE` supplies a default; an explicit flag takes precedence.
 Close Fusion and stop its container before changing this setting. The option
 sets `HKCU\Control Panel\Desktop\LogPixels` to the nearest integer DPI at
@@ -207,13 +209,14 @@ native DPI to avoid multiplying the scale twice. See Wine's
 and [Qt's platform DPI guidance](https://doc.qt.io/qt-6/highdpi.html#configuring).
 The 300% test was subsequently reduced to 200% (192 DPI), with browser renderer
 arguments confirming an effective device scale of 2.
+The current requested scale is 175% (168 DPI).
 
 For a blank embedded Home page or data panel on the tested Wine setup, use the
 separate Wine browser compatibility mode. Close Fusion before restarting:
 
 ```sh
 ./capsule stop
-./capsule launch --webview-wine --ui-scale 2
+./capsule launch --webview-wine --ui-scale 1.75
 ```
 
 This mode selects Qt's OpenGL compositor with `QSG_RHI_BACKEND=opengl` and
@@ -231,7 +234,7 @@ and [graphics backend controls](https://doc.qt.io/qt-6.8/qtwebengine-features.ht
 In the actual installation test, this combination let Home finish loading and
 reach its ready state, with renderer threads running and no shared-DXGI-texture
 errors. Qt reported OpenGL, and visual testing confirmed the white stripe was
-gone. The current local configuration uses 200% native Wine scaling and DXVK
+gone. The current local configuration uses 175% native Wine scaling and DXVK
 for Fusion's Direct3D graphics.
 
 Keep the installer-created shortcut or `FusionLauncher.exe` as the launch target.
@@ -243,7 +246,7 @@ resolve the later New Design wait. A live trace located that wait in
 `DocumentTypeSelectorDialog::show`; the user confirmed that the selector remained
 open even after selecting a design type and clicking Create.
 
-To bypass that dialog for the New Tab (+) button, enable **Preferences > General >
+Fusion documents a preference for bypassing the dialog on New Tab (+): **Preferences > General >
 New document tab (+) creates default design**. Autodesk also documents Ctrl+N as
 the shortcut to create the default design directly. The local setting was changed
 from OFF to ON and verified after container recreation. In this installed build,
@@ -255,7 +258,8 @@ Options.Set NewDocTabCreatesDefaultDesign ON
 Options.Save
 ```
 
-Use `OFF` to restore the selector. These commands were checked against this
+Use `OFF` to restore the preference. This setting alone did not resolve the
+subsequent interactive freeze. These commands were checked against this
 installation's `TextCommands.List` help. Its Python preference API does not yet
 expose the newer property shown in current Autodesk documentation.
 
@@ -268,7 +272,38 @@ with New Tab, Home, and the selector remains unverified in the final configurati
 because native desktop control was unavailable in the test session. See
 [Autodesk's design creation workflow](https://help.autodesk.com/cloudhelp/ENU/Fusion-Designs/files/ASM-CREATE-DESIGN.htm)
 and [document creation API](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Documents_add.htm).
-No vendor binaries were modified or redistributed.
+The more targeted, optional command bridge can be enabled after rebuilding:
+
+```sh
+./capsule stop
+./capsule launch --webview-wine --ui-scale 1.75 --new-design-bridge
+```
+
+This installs the original MIT-licensed `CadCapsuleNewDesign` add-in in the private
+Fusion profile. It cancels only `NewDocumentCommand` and queues Fusion's native
+`NewSingleDocumentCommand`, which creates the configured default design without
+the type selector. The replacement runs on a later main-thread event, outside
+the canceled command callback. Open Project and explicit Part/Assembly/Hybrid
+commands keep their native behavior. This changes generic New into default-design
+creation; choose the desired default type in Fusion Preferences.
+
+The bridge intercepted generic New requests made through both `CommandDefinition.execute`
+and `Commands.Start`; each produced one valid document and returned to
+`SelectCommand`. Actual mouse entry points still require confirmation. See
+[command cancellation](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_UserInterface_commandStarting.htm)
+and [deferred custom events](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Application_fireCustomEvent.htm).
+There is no network listener or background polling in this add-in. Its private
+diagnostic log contains event names and timestamps, not model data.
+
+Enabling persists across launches. To disable it, close Fusion and run:
+
+```sh
+./capsule stop
+./capsule launch --webview-wine --ui-scale 1.75 --native-new-design
+```
+
+Omitting both flags preserves its current startup setting. No vendor binaries
+are modified or redistributed.
 
 ## Login round trip
 

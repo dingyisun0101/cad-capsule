@@ -44,6 +44,12 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 2)
         execute.assert_not_called()
 
+    def test_new_design_enable_and_disable_are_forwarded(self):
+        for mode in ("--new-design-bridge", "--native-new-design"):
+            with self.subTest(mode=mode), patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", mode, "--ui-scale", "1.75"]):
+                self.assertEqual(launcher.main(), 0)
+            execute.assert_called_once_with("capsule-runtime", "launch", "--ui-scale", "1.75", mode)
+
     def test_invalid_ui_scale_does_not_start_a_container(self):
         for value in ("nan", "inf", "0", "4.1"):
             with patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", "--ui-scale", value]), patch("sys.stderr"):
