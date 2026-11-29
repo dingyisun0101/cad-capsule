@@ -106,9 +106,13 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(engine.call_args.args, ("exec", launcher.NAME, "capsule-runtime", "callback", uri))
         self.assertTrue(engine.call_args.kwargs["capture_output"])
         up.assert_not_called()
+        saved = (launcher.state_root() / "host-callback-status.json").read_text()
+        self.assertEqual(json.loads(saved)["state"], "forwarded-to-wine")
+        self.assertNotIn("EXAMPLE", saved)
         with patch.object(launcher, "inspect", return_value=None), patch.object(launcher, "engine") as engine, self.assertRaises(ValueError):
             launcher.host_callback(uri)
         engine.assert_not_called()
+        self.assertEqual(json.loads((launcher.state_root() / "host-callback-status.json").read_text())["state"], "container-not-running")
 
     def test_host_browser_enable_disable_preserves_other_associations(self):
         config_home = self.root / "config"

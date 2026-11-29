@@ -211,6 +211,18 @@ This mode intentionally uses the host browser rather than a contained browser.
 It does not make a full Fusion login successful by itself; verify the actual
 browser return and authenticated application state after signing in.
 
+If an already-open GNOME chooser still says **No Apps Available** after
+enabling the mode, cancel it. A long-running desktop portal may retain old
+application information. Refresh it, then begin a fresh sign-in from Fusion:
+
+```sh
+systemctl --user restart xdg-desktop-portal-gnome.service xdg-desktop-portal.service
+```
+
+The private `host-callback-status.json` records whether the handler was invoked,
+whether the container was running, and whether Wine accepted the dispatch. It
+contains no callback URI, authentication parameters, or vendor output.
+
 ## Data and snapshots
 
 Private state defaults to `~/.local/share/cad-capsule/`, **outside the repository**:

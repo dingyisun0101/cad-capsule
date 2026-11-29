@@ -261,12 +261,27 @@ def ensure_host_browser(container):
 
 def host_callback(value):
     value = validate_url(value, CALLBACK_SCHEMES)
-    current = inspect()
-    if not current or not current["State"]["Running"]:
-        raise ValueError("Start Fusion in its container, then retry sign-in from Fusion.")
-    # Keep the complete callback as one argument and suppress vendor output,
-    # which can contain authentication data. Never start a stopped container.
-    engine("exec", NAME, "capsule-runtime", "callback", value, capture_output=True)
+    status = {"received_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "state": "received"}
+    record = prepare_state() / "host-callback-status.json"
+    record.write_text(json.dumps(status) + "\n")
+    try:
+        current = inspect()
+        if not current or not current["State"]["Running"]:
+            status["state"] = "container-not-running"
+            raise ValueError("Start Fusion in its container, then retry sign-in from Fusion.")
+        # Keep the complete callback as one argument and suppress vendor output,
+        # which can contain authentication data. Never start a stopped container.
+        engine("exec", NAME, "capsule-runtime", "callback", value, capture_output=True)
+        status["state"] = "forwarded-to-wine"
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        status["error_type"] = type(error).__name__
+        if isinstance(error, subprocess.CalledProcessError):
+            status["exit_code"] = error.returncode
+        raise
+    finally:
+        # Deliberately retain no URI, query parameters, or vendor output.
+        record.write_text(json.dumps(status) + "\n")
 
 
 def up():
