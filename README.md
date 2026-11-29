@@ -32,11 +32,11 @@ The initial launcher targets an x86-64 Linux desktop with an NVIDIA GPU. The
 development PC reports Ubuntu 26.04, GNOME/Wayland, an i9-13900KF, 32 GB RAM, and an
 RTX 4090. The image uses Ubuntu 24.04 userland independently of the host version.
 
-1. Install Podman and `xauth` from your distribution. On Ubuntu:
+1. Install Podman, `xauth`, and desktop registration tools from your distribution. On Ubuntu:
 
    ```sh
    sudo apt update
-   sudo apt install podman xauth
+   sudo apt install podman xauth desktop-file-utils
    ```
 
 2. Install/configure [NVIDIA Container Toolkit with CDI](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html).
@@ -188,7 +188,10 @@ Arbitrary file URLs are rejected. Web URLs and authentication parameters are
 passed as single arguments without a shell and are not logged by the relay.
 
 Enabling this mode installs a user-local desktop handler for both `adskidmgr:`
-and `adsk.idmgr:`. Chrome's **Open Cad Capsule — Autodesk sign-in** confirmation
+and `adsk.idmgr:` and refreshes the desktop MIME cache used by GNOME's OpenURI
+chooser. Setting a default without this cache can leave a **No Apps Available**
+dialog. The handler is visible so GNOME does not filter it from that chooser.
+Chrome's **Open Cad Capsule — Autodesk sign-in** confirmation
 returns the complete callback to the running container, then to the vendor's
 existing Windows registration. The wrapper does not invent Identity Manager
 arguments or start a stopped container with a stale login callback. Begin each

@@ -157,6 +157,8 @@ def remove_desktop_associations(name):
 
 
 def configure_host_browser(enabled):
+    if not shutil.which("update-desktop-database"):
+        raise ValueError("Install desktop-file-utils before configuring the host browser.")
     root = prepare_state()
     settings_path = root / "host-browser.json"
     settings = json.loads(settings_path.read_text()) if settings_path.exists() else None
@@ -168,6 +170,7 @@ def configure_host_browser(enabled):
         data_home = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))
         applications = data_home / "applications"
         applications.mkdir(parents=True, exist_ok=True)
+        Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))).mkdir(parents=True, exist_ok=True)
         name = "cad-capsule-" + hashlib.sha256(str(root).encode()).hexdigest()[:12] + "-callback.desktop"
         if settings is None:
             previous = {}
@@ -185,8 +188,11 @@ def configure_host_browser(enabled):
         desktop = Path(settings["desktop_file"])
         command = " ".join(map(desktop_quote, (sys.executable, helper))) + " %u"
         desktop.write_text("[Desktop Entry]\nType=Application\nName=Cad Capsule — Autodesk sign-in\n"
-                           + f"Exec={command}\nNoDisplay=true\nTerminal=false\n"
+                           + f"Exec={command}\nNoDisplay=false\nTerminal=false\n"
                            + "MimeType=" + ";".join(f"x-scheme-handler/{scheme}" for scheme in sorted(CALLBACK_SCHEMES)) + ";\n")
+        # GNOME's OpenURI chooser uses the application MIME cache in addition
+        # to mimeapps.list. Setting a default alone can yield 'No Apps Available'.
+        run(["update-desktop-database", str(desktop.parent)])
         for scheme in sorted(CALLBACK_SCHEMES):
             run(["xdg-mime", "default", desktop.name, f"x-scheme-handler/{scheme}"])
         settings_path.write_text(json.dumps(settings, indent=2) + "\n")
@@ -214,6 +220,7 @@ def configure_host_browser(enabled):
                     run(["xdg-mime", "default", previous, f"x-scheme-handler/{scheme}"])
             remove_desktop_associations(desktop.name)
             desktop.unlink(missing_ok=True)
+            run(["update-desktop-database", str(desktop.parent)])
             (root / "host-callback.py").unlink(missing_ok=True)
             settings_path.unlink()
         print("Internal browser enabled; project-owned host callback associations removed.")

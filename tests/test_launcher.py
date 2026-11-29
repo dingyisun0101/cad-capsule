@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -128,6 +130,31 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("google-chrome.desktop", (config_home / "mimeapps.list").read_text())
             self.assertNotIn(desktop.name, (config_home / "mimeapps.list").read_text())
             self.assertFalse(desktop.exists())
+
+    @unittest.skipUnless(shutil.which("gio") and shutil.which("update-desktop-database"), "desktop registration tools not installed")
+    def test_real_gio_discovers_host_handler_after_cache_refresh(self):
+        probe = subprocess.run(["/usr/bin/python3", "-c", "from gi.repository import Gio"], capture_output=True)
+        if probe.returncode:
+            self.skipTest("System Python GObject bindings not installed")
+        empty = self.root / "empty-system"
+        empty.mkdir()
+        environment = {"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root / "config"),
+                       "XDG_DATA_HOME": str(self.root / "data"), "XDG_CONFIG_DIRS": str(empty),
+                       "XDG_DATA_DIRS": str(empty), "XDG_CURRENT_DESKTOP": "X-Generic",
+                       "CAPSULE_CHROME": sys.executable, "LC_ALL": "C.UTF-8"}
+        with patch.dict(os.environ, environment), patch.object(launcher, "inspect", return_value=None), patch("builtins.print"):
+            launcher.configure_host_browser(True)
+            try:
+                settings = json.loads((launcher.state_root() / "host-browser.json").read_text())
+                desktop = Path(settings["desktop_file"]).name
+                for scheme in ("adskidmgr", "adsk.idmgr"):
+                    result = subprocess.run(["gio", "mime", f"x-scheme-handler/{scheme}"], capture_output=True, text=True, check=True)
+                    self.assertIn(desktop, result.stdout.partition("Registered applications:")[2])
+                    visible = subprocess.run(["/usr/bin/python3", "-c",
+                        "import sys; from gi.repository import Gio; app=Gio.AppInfo.get_default_for_uri_scheme(sys.argv[1]); assert app and app.supports_uris() and app.should_show()", scheme], capture_output=True)
+                    self.assertEqual(visible.returncode, 0, "GIO's chooser must be able to show the callback handler")
+            finally:
+                launcher.configure_host_browser(False)
 
 
 if __name__ == "__main__":
