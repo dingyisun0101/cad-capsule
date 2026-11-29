@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 import re
 import shutil
 import subprocess
@@ -262,7 +263,8 @@ def ensure_host_browser(container):
 def host_callback(value):
     value = validate_url(value, CALLBACK_SCHEMES)
     status = {"received_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              "state": "received"}
+              "state": "received", "scheme": urlsplit(value).scheme,
+              "uri_length": len(value)}
     record = prepare_state() / "host-callback-status.json"
     record.write_text(json.dumps(status) + "\n")
     try:

@@ -183,6 +183,26 @@ def callback_registered(scheme="adskidmgr"):
     return callback_registration(scheme) is not None
 
 
+def registered_callback_launch(source, value):
+    result = wine("reg", "query", source + r"\shell\open\command", "/ve", capture=True)
+    if result.returncode:
+        raise ValueError("Cannot read the vendor callback command.")
+    data = result.stdout.decode("utf-8", errors="strict")
+    entry = re.search(r"\bREG_SZ\s+([^\r\n]+)", data)
+    command = re.fullmatch(r'"([^"\r\n]+\.exe)"\s+"%1"\s*', entry[1]) if entry else None
+    if command is None:
+        raise ValueError("Unsupported vendor callback command format; no arguments were guessed.")
+    # Recognize only the vendor's exact executable + one URL argument format.
+    # ShellExecute's URL path fails for long callbacks in the tested Wine build.
+    # /unix launches the registered executable with the URL as a parameter instead.
+    mapped = subprocess.run(["winepath", "-u", command[1]], capture_output=True, text=True, check=True)
+    path = Path(mapped.stdout.strip()).resolve(strict=True)
+    if not path.is_relative_to(prefix().resolve()) or not path.is_file() or path.suffix.lower() != ".exe":
+        raise ValueError("Registered callback executable is outside this Wine prefix.")
+    if wine("start", "/unix", str(path), value, capture=True).returncode:
+        raise ValueError("The registered callback executable could not be launched.")
+
+
 def callback(value):
     value = validate_url(value, CALLBACK_SCHEMES)
     if not (prefix() / "system.reg").is_file():
@@ -200,7 +220,7 @@ def callback(value):
     # ShellExecute uses the installed Windows protocol command and its arguments.
     # In particular, do not guess Identity Manager's command-line syntax.
     if wine("start", value, capture=True).returncode:
-        raise ValueError("The installed Windows callback handler failed.")
+        registered_callback_launch(source, value)
 
 
 def browser(value):

@@ -138,6 +138,24 @@ class RuntimeTests(unittest.TestCase):
             runtime.callback("adskidmgr:/login?code=EXAMPLE")
         self.assertEqual(wine.call_count, 2)
 
+    def test_long_callback_fallback_uses_exact_registered_executable_and_one_url(self):
+        self.initialized()
+        program = self.prefix / "drive_c/vendor/Identity Manager.exe"
+        program.parent.mkdir(parents=True)
+        program.write_text("Original executable path fixture")
+        uri = "adskidmgr:/login?code=EXAMPLE&state=" + "a%26b%3D" * 400
+        registration = b'    (Default)    REG_SZ    "C:\\vendor\\Identity Manager.exe" "%1"\r\n'
+        replies = [subprocess.CompletedProcess([],0), subprocess.CompletedProcess([],0), subprocess.CompletedProcess([],1), subprocess.CompletedProcess([],0,stdout=registration), subprocess.CompletedProcess([],0)]
+        with patch.object(runtime, "wine", side_effect=replies) as wine, patch.object(runtime.subprocess, "run", return_value=subprocess.CompletedProcess([],0,stdout=str(program)+'\n')):
+            runtime.callback(uri)
+        self.assertEqual(wine.call_args.args, ("start", "/unix", str(program), uri))
+
+    def test_callback_fallback_rejects_unrecognized_command_arguments(self):
+        registration = b'    (Default)    REG_SZ    "C:\\vendor\\Identity.exe" --unexpected "%1"\r\n'
+        with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([],0,stdout=registration)) as wine, self.assertRaises(ValueError):
+            runtime.registered_callback_launch(r"HKCR\adskidmgr", "adskidmgr:/login?code=EXAMPLE")
+        self.assertEqual(wine.call_count,1)
+
     def test_rejects_other_protocols_and_control_characters(self):
         for uri in ("file:///etc/passwd", "https://example.com/", "adskidmgr:/login\ncode=EXAMPLE", "adskidmgr:/x\0", ""):
             with self.subTest(uri=uri), self.assertRaises(ValueError):

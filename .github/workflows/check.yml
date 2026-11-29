@@ -53,7 +53,7 @@ jobs:
           docker run --rm --interactive --user 0 --entrypoint /bin/bash cad-capsule:ci <<'SH'
           set -euo pipefail
           apt-get update -qq
-          apt-get install -y --no-install-recommends xvfb xauth >/dev/null
+          apt-get install -y --no-install-recommends xvfb xauth gcc-mingw-w64-x86-64-posix >/dev/null
           install -d -o 1000 -g 1000 -m 700 /run/user/1000
           runuser -u capsule -- dbus-run-session -- xvfb-run -a python3 - <<'PY'
           import importlib.util
@@ -82,6 +82,21 @@ jobs:
                   break
               time.sleep(0.1)
           assert delivered.is_file(), "Wine did not deliver the protocol callback"
+          # Compile an original receiver to verify the entire long URL arrives
+          # as one Windows argument, rather than merely checking spawn success.
+          source = runtime.prefix() / "drive_c/capsule-callback-test.c"
+          receiver = runtime.prefix() / "drive_c/test Identity Manager.exe"
+          source.write_text('#include <stdio.h>\n#include <wchar.h>\n' + r'int wmain(int argc,wchar_t **argv){FILE *out;if(argc!=2)return 2;out=_wfopen(L"C:\\capsule-callback-args.txt",L"w");if(!out)return 3;fputws(argv[1],out);fclose(out);return 0;}' + '\n')
+          subprocess.run(["x86_64-w64-mingw32-gcc", "-municode", str(source), "-o", str(receiver)], check=True)
+          assert runtime.wine("reg", "add", key + r"\shell\open\command", "/ve", "/d", r'"C:\test Identity Manager.exe" "%1"', "/f", capture=True).returncode == 0
+          uri = "adskidmgr:/capsule-protocol-test?state=EXAMPLE" + "a%26b%3D" * 600
+          runtime.callback(uri)
+          received = runtime.prefix() / "drive_c/capsule-callback-args.txt"
+          for _ in range(100):
+              if received.is_file():
+                  break
+              time.sleep(0.1)
+          assert received.read_text() == uri, "Long callback was not preserved as one argument"
           subprocess.run(["wineserver", "-k"], check=False)
           subprocess.run(["wineserver", "-w"], check=False, timeout=30)
           print("Actual Wine initialization completed without Autodesk software")

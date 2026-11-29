@@ -163,6 +163,11 @@ Wine 11.23 failed a native test of a per-user-only protocol registration.
 When Autodesk registers under `HKCU\Software\Classes`, the callback wrapper
 copies that complete registration unchanged to `HKCR` before ShellExecute.
 No executable is patched and no authentication parameters are fabricated.
+The tested Wine build also rejected long protocol URLs. If URL ShellExecute
+fails, the wrapper reads the vendor's registered command and recognizes only
+the exact `"executable.exe" "%1"` form. It maps that executable with `winepath`
+and launches it with the original URL as its single parameter. Unknown command
+formats and executables outside the private prefix are rejected.
 The application itself may retain authentication data in its private profile.
 
 The internal browser has a dedicated profile and private D-Bus. The host home,
@@ -222,6 +227,7 @@ systemctl --user restart xdg-desktop-portal-gnome.service xdg-desktop-portal.ser
 The private `host-callback-status.json` records whether the handler was invoked,
 whether the container was running, and whether Wine accepted the dispatch. It
 contains no callback URI, authentication parameters, or vendor output.
+It includes the URI scheme and character count to help diagnose dispatch limits.
 
 ## Data and snapshots
 
