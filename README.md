@@ -5,8 +5,9 @@ Original orchestration code is licensed under [MIT](LICENSE).
 
 **Status: installation and relaunch verified on one PC on November 28, 2026.
 Fusion 2706.1.17 reached its welcome/sign-in screen under Wine Staging 11.23,
-including after container recreation. Authentication and CAD rendering remain
-unverified; this is not an end-to-end compatibility claim.** Existing community
+including after container recreation. A complete host Chrome login round trip
+was also confirmed on that PC. CAD modeling and rendering remain unverified;
+this is not a full compatibility claim.** Existing community
 installers are not bundled or used as a foundation.
 
 ## What is in the project
@@ -243,8 +244,12 @@ Private state defaults to `~/.local/share/cad-capsule/`, **outside the repositor
 
 `CAPSULE_STATE_DIR` selects a different private location; a location overlapping
 the checkout is rejected. `CAPSULE_CONTAINER` and `CAPSULE_IMAGE` select the
-container name and image. `TZ` defaults to `America/Los_Angeles` for the initial
-development PC; set your actual timezone when different.
+container name and image. The container defaults to `Etc/UTC` independently of
+the host's timezone. On the tested Wine build, Fusion labeled Pacific wall time
+as UTC and falsely reported an eight-hour server mismatch despite synchronized
+clocks. Using UTC inside the container fixes that representation without changing
+the host clock or disabling a check. `CAPSULE_TZ` overrides this setting; other
+zones need retesting before use.
 
 ```sh
 ./capsule stop
@@ -288,9 +293,12 @@ image build/version smoke test, and actual Wine prefix initialization using a
 virtual X display and verified open-source components. It does not run Autodesk's
 installer or publish images. Full acceptance still requires finishing the browser
 login round trip, creating and saving a design, restarting the container, and
-reopening that design with hardware rendering. Identity Manager callback
-registration was absent at the initial welcome screen; the actual authentication
-handoff has not been exercised. Modeling, WebView2-dependent workflows, and
+reopening that design with hardware rendering. The host Chrome authentication
+round trip has been completed, with the user confirming that Fusion signed in.
+The fixes cover GNOME chooser registration and visibility, Wine's per-user
+protocol registration, and long callback dispatch. CI compiles an original
+Windows receiver and verifies that a long encoded URL arrives as one unchanged
+argument. Modeling, WebView2-dependent workflows, and
 application updates also remain unverified. The `status` command deliberately
 reports observations rather than treating file presence or bootstrap exit as
 automatic installation verification; the result above is a manual local check.

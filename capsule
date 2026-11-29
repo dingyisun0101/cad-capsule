@@ -305,7 +305,7 @@ def up():
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--shm-size=1g",
             "--volume", f"{runtime}:/run/user/1000:rw",
             "--env", f"DISPLAY={display}", "--env", "XAUTHORITY=/run/capsule-xauth",
-            "--env", f"TZ={os.environ.get('TZ', 'America/Los_Angeles')}",
+            "--env", f"TZ={os.environ.get('CAPSULE_TZ', 'Etc/UTC')}",
             "--volume", f"{cookie}:/run/capsule-xauth:ro",
             "--volume", "/tmp/.X11-unix:/tmp/.X11-unix:ro",
             "--volume", f"{root / 'home'}:/home/capsule:rw",

@@ -22,7 +22,7 @@ class LauncherTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.environment = patch.dict(os.environ, {"CAPSULE_STATE_DIR": str(self.root / "private"), "DISPLAY": ":0"})
+        self.environment = patch.dict(os.environ, {"CAPSULE_STATE_DIR": str(self.root / "private"), "DISPLAY": ":0", "CAPSULE_TZ": "Etc/UTC"})
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
@@ -48,6 +48,7 @@ class LauncherTests(unittest.TestCase):
         command = list(map(str, engine.call_args.args))
         self.assertIn("--device=nvidia.com/gpu=all", command)
         self.assertIn("--userns=keep-id:uid=1000,gid=1000", command)
+        self.assertIn("TZ=Etc/UTC", command)
         self.assertIn(f"{root / 'home'}:/home/capsule:rw", command)
         self.assertNotIn("--network=host", command)
         self.assertFalse(any("/bus:" in item for item in command))
