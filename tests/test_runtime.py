@@ -202,7 +202,7 @@ class RuntimeTests(unittest.TestCase):
         receiver.write_text(
             f"#!{sys.executable}\n"
             "import json, os, pathlib, sys\n"
-            "keys = ['QTWEBENGINE_CHROMIUM_FLAGS', 'QT_QUICK_BACKEND', 'WINEDLLOVERRIDES', 'WINEPREFIX']\n"
+            "keys = ['QTWEBENGINE_CHROMIUM_FLAGS', 'QT_QUICK_BACKEND', 'QT_SCALE_FACTOR', 'WINEDLLOVERRIDES', 'WINEPREFIX']\n"
             "data = {'arguments': sys.argv[1:], 'environment': {key: os.environ.get(key) for key in keys}}\n"
             "with pathlib.Path(os.environ['CAPSULE_TEST_RECORD']).open('a') as output:\n"
             "    output.write(json.dumps(data) + '\\n')\n"
@@ -213,20 +213,49 @@ class RuntimeTests(unittest.TestCase):
                                      "CAPSULE_TEST_RECORD": str(record),
                                      "QTWEBENGINE_CHROMIUM_FLAGS": "--fixture-original",
                                      "QT_QUICK_BACKEND": "fixture-original",
+                                     "QT_SCALE_FACTOR": "1.25",
                                      "WINEDLLOVERRIDES": "fixture-original"}), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(runtime.main(["launch", "--launcher", str(program), "--webview-software"]), 0)
+            self.assertEqual(runtime.main(["launch", "--launcher", str(program), "--webview-software", "--ui-scale", "1.5"]), 0)
             self.assertEqual(runtime.launch(str(program)), 0)
             self.assertEqual(runtime.wine("--version").returncode, 0)
             self.assertEqual(os.environ["QTWEBENGINE_CHROMIUM_FLAGS"], "--fixture-original")
         children = [json.loads(line) for line in record.read_text().splitlines()]
         self.assertEqual(children[0]["arguments"], [str(program)])
         self.assertEqual(children[0]["environment"], {
-            "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu", "QT_QUICK_BACKEND": "software",
+            "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu", "QT_QUICK_BACKEND": "software", "QT_SCALE_FACTOR": "1.5",
             "WINEDLLOVERRIDES": "fixture-original", "WINEPREFIX": str(self.prefix)})
         for child in children[1:]:
             self.assertEqual(child["environment"]["QTWEBENGINE_CHROMIUM_FLAGS"], "--fixture-original")
             self.assertEqual(child["environment"]["QT_QUICK_BACKEND"], "fixture-original")
+            self.assertEqual(child["environment"]["QT_SCALE_FACTOR"], "1.25")
         self.assertEqual(before, {p.relative_to(self.prefix): p.read_bytes() for p in self.prefix.rglob('*') if p.is_file()})
+
+    def test_installed_cpp_runtime_policy_is_scoped_to_fusion_and_preserves_user_choice(self):
+        program = self.product("installed")
+        (program.parent / "msvcp140.dll").write_bytes(b"MZ original library fixture")
+        key = r"HKCU\Software\Wine\AppDefaults\Fusion360.exe\DllOverrides"
+        replies = [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 0)]
+        with patch.object(runtime, "wine", side_effect=replies) as wine:
+            self.assertEqual(runtime.launch(str(program)), 0)
+        self.assertEqual(wine.call_args_list[1].args,
+                         ("reg", "add", key, "/v", "msvcp140", "/t", "REG_SZ", "/d", "native,builtin", "/f"))
+        with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine:
+            runtime.configure_fusion_cpp_runtime()
+        self.assertEqual(wine.call_count, 1)  # An existing user override is read, never replaced.
+
+    def test_cpp_policy_failure_does_not_launch_an_application(self):
+        program = self.product("installed")
+        (program.parent / "msvcp140.dll").write_bytes(b"MZ original library fixture")
+        with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 1)) as wine, self.assertRaises(ValueError):
+            runtime.launch(str(program))
+        self.assertEqual(wine.call_count, 2)
+        self.assertTrue(all(call.args[0] == "reg" for call in wine.call_args_list))
+
+    def test_invalid_ui_scale_does_not_start_wine_or_change_registry(self):
+        for value in ("nan", "inf", "0", "4.1"):
+            with patch.object(runtime, "wine") as wine, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(runtime.main(["launch", "--ui-scale", value]), 1)
+            wine.assert_not_called()
 
     def test_bootstrap_success_is_recorded_without_claiming_install_success(self):
         path = self.home / "user supplied installer.exe"

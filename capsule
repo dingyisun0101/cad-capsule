@@ -374,6 +374,8 @@ def main():
     launch_parser.add_argument("--launcher")
     launch_parser.add_argument("--webview-software", action="store_true",
                                help="Diagnose embedded web/Qt rendering with software rendering.")
+    launch_parser.add_argument("--ui-scale", type=float, default=os.environ.get("CAPSULE_UI_SCALE"),
+                               help="Qt UI scale, e.g. 1.5 for 150%%; defaults to CAPSULE_UI_SCALE.")
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
     commands.add_parser("callback").add_argument("url")
     args = parser.parse_args()
@@ -410,9 +412,13 @@ def main():
         elif args.command == "status":
             execute("capsule-runtime", "status")
         elif args.command == "launch":
+            if args.ui_scale is not None and not 0.5 <= args.ui_scale <= 4.0:
+                raise ValueError("UI scale must be between 0.5 and 4.0.")
             arguments = ["--launcher", args.launcher] if args.launcher else []
             if args.webview_software:
                 arguments.append("--webview-software")
+            if args.ui_scale is not None:
+                arguments.extend(["--ui-scale", format(args.ui_scale, "g")])
             execute("capsule-runtime", "launch", *arguments)
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

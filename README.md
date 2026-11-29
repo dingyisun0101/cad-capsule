@@ -122,6 +122,16 @@ failure without publishing proprietary files.
 
 ## Optional DXVK, then launch
 
+When the installed Fusion directory includes `msvcp140.dll`, launch setup prefers
+that runtime with a `native,builtin` Wine override scoped to `Fusion360.exe`.
+An existing per-application override is preserved. Wine Staging 11.23's builtin
+MSVCP140 raised an unimplemented `std::get_new_handler` exception during the
+verified startup test. Preferring the application-supplied DLL let Fusion
+authenticate and initialize its first blank document. The launcher configures
+only `HKCU\Software\Wine\AppDefaults\Fusion360.exe\DllOverrides\msvcp140`;
+Identity Manager's runtime selection is unchanged. No Microsoft runtime files
+are downloaded, copied, patched, or redistributed by this setup step.
+
 After the installer has completed, close its applications and restart the
 container before changing DLLs. Obtain an unmodified `.tar.gz` release from
 [upstream DXVK](https://github.com/doitsujin/dxvk/releases) and verify its origin.
@@ -162,8 +172,18 @@ It replaces those two variables for the diagnostic process only; it does not
 edit Fusion preferences, CAD graphics settings, or Wine DLL overrides. Omit
 the switch on a subsequent fresh launch to return to the normal environment.
 See [Qt WebEngine hardware acceleration](https://doc.qt.io/qt-6.8/qtwebengine-features.html#hardware-acceleration).
-This is a diagnostic option; it has not been verified to resolve Fusion's
-new-design hang. Rebuild the image after updating the source to add this option.
+With the application-supplied C++ runtime above, this option and 150% UI scaling
+allowed the local test to create a design and enter Sketch. The contribution of
+the rendering option has not been isolated. The embedded Home page still timed
+out and the left panel remained blank. Rebuild the image after updating the
+source to add these options.
+
+For small text and controls on a high-resolution display, use
+`./capsule launch --ui-scale 1.5` for 150% Qt UI scaling. The supported range is
+0.5–4.0. `CAPSULE_UI_SCALE` supplies a default; an explicit flag takes precedence.
+Scaling can be combined with `--webview-software`. It applies to the launched
+Qt application and its children, leaving the host desktop and Chrome settings
+unchanged. See [Qt high-DPI scaling](https://doc.qt.io/qt-6/highdpi.html#qt-scale-factor).
 
 ## Login round trip
 

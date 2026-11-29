@@ -33,9 +33,15 @@ class LauncherTests(unittest.TestCase):
 
     def test_software_webview_option_is_forwarded_with_explicit_launcher(self):
         selected = "/home/capsule/prefix/installed launcher.exe"
-        with patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", "--launcher", selected, "--webview-software"]):
+        with patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", "--launcher", selected, "--webview-software", "--ui-scale", "1.5"]):
             self.assertEqual(launcher.main(), 0)
-        execute.assert_called_once_with("capsule-runtime", "launch", "--launcher", selected, "--webview-software")
+        execute.assert_called_once_with("capsule-runtime", "launch", "--launcher", selected, "--webview-software", "--ui-scale", "1.5")
+
+    def test_invalid_ui_scale_does_not_start_a_container(self):
+        for value in ("nan", "inf", "0", "4.1"):
+            with patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", "--ui-scale", value]), patch("sys.stderr"):
+                self.assertEqual(launcher.main(), 1)
+            execute.assert_not_called()
 
     def test_stages_spaced_installer_name_outside_the_repository(self):
         source = self.root / "official downloader.exe"

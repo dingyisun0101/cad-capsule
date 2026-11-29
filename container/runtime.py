@@ -303,7 +303,25 @@ def shortcuts():
     return sorted(result, key=lambda path: path.stat().st_mtime, reverse=True)
 
 
-def launch(override=None, webview_software=False):
+def configure_fusion_cpp_runtime():
+    """Prefer the installed app's C++ runtime only for Fusion, preserving user overrides."""
+    libraries = prefix().glob("drive_c/users/*/AppData/Local/Autodesk/webdeploy/production/*/msvcp140.dll")
+    if not any(path.is_file() and (path.parent / "Fusion360.exe").is_file() for path in libraries):
+        return
+    key = r"HKCU\Software\Wine\AppDefaults\Fusion360.exe\DllOverrides"
+    if wine("reg", "query", key, "/v", "msvcp140", capture=True).returncode == 0:
+        return
+    # Wine 11.23's builtin raises a stub exception for std::get_new_handler.
+    # Use the runtime already supplied by Autodesk; do not copy or patch DLLs.
+    # A per-executable setting leaves Identity Manager's load order unchanged.
+    if wine("reg", "add", key, "/v", "msvcp140", "/t", "REG_SZ",
+            "/d", "native,builtin", "/f", capture=True).returncode:
+        raise ValueError("Cannot configure Fusion's installed C++ runtime.")
+
+
+def launch(override=None, webview_software=False, ui_scale=None):
+    if ui_scale is not None and not 0.5 <= ui_scale <= 4.0:
+        raise ValueError("UI scale must be between 0.5 and 4.0.")
     if override:
         path = Path(override).resolve(strict=True)
         if not path.is_relative_to(prefix().resolve()) or path.suffix.lower() not in {".exe", ".lnk"}:
@@ -319,15 +337,18 @@ def launch(override=None, webview_software=False):
             raise ValueError("Multiple installed versions found. Use status, then launch --launcher PATH.")
         else:
             raise ValueError("No installed launcher found. Complete the Windows installation first.")
+    configure_fusion_cpp_runtime()
     arguments = ("start", "/unix", str(path)) if path.suffix.lower() == ".lnk" else (str(path),)
-    environment = None
+    environment = {}
     if webview_software:
         # Qt's documented diagnostic controls affect embedded web/Quick content;
         # they do not change the application's CAD driver or Wine DLL overrides.
         environment = {"QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu",
                        "QT_QUICK_BACKEND": "software"}
         print("Diagnostic launch: Qt WebEngine and Qt Quick software rendering.", flush=True)
-    return wine(*arguments, cwd=str(path.parent), extra_env=environment).returncode
+    if ui_scale is not None:
+        environment["QT_SCALE_FACTOR"] = format(ui_scale, "g")
+    return wine(*arguments, cwd=str(path.parent), extra_env=environment or None).returncode
 
 
 def install_dxvk(value):
@@ -395,6 +416,7 @@ def main(arguments=None):
     launch_parser.add_argument("--launcher")
     launch_parser.add_argument("--webview-software", action="store_true",
                                help="Use Qt WebEngine/Quick software rendering for this launch only.")
+    launch_parser.add_argument("--ui-scale", type=float, help="Qt UI scale for this launch, e.g. 1.5 for 150%%.")
     args = parser.parse_args(arguments)
     try:
         if args.command == "register":
@@ -404,7 +426,7 @@ def main(arguments=None):
         elif args.command == "install":
             return install(args.installer, args.arguments)
         elif args.command == "launch":
-            return launch(args.launcher, webview_software=args.webview_software)
+            return launch(args.launcher, webview_software=args.webview_software, ui_scale=args.ui_scale)
         elif args.command == "dxvk":
             install_dxvk(args.value)
         elif args.command == "callback":
