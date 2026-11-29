@@ -11,7 +11,7 @@ Existing projects open successfully. The native New design-type selector still
 hangs under Wine. An opt-in replacement chooser offers Part, Assembly, and Hybrid;
 all three types and Cancel passed automated tests through its HTML controls.
 The user confirmed that the earlier default-only bridge fixed interactive New.
-Mouse confirmation of the replacement chooser is pending. This is not a full
+The user confirmed the replacement chooser works. This is not a full
 compatibility claim.** Existing community
 installers are not bundled or used as a foundation.
 
@@ -296,8 +296,10 @@ each type and clicked the original HTML Create control through Fusion's palette
 API. Each created exactly one valid document with the matching design intent
 and returned to `SelectCommand`. The HTML Cancel control created no document.
 An existing local F3D imported successfully and retained its expected solid volume.
-Temporary diagnostic code was removed after testing. These API tests do not
-establish that every mouse entry point works; that confirmation is pending.
+The user subsequently confirmed the replacement chooser works interactively.
+Closing the final document also raises an internal New request in Fusion. The
+bridge cancels that request without showing the chooser; a later explicit New
+still opens it. Temporary diagnostic code was removed after testing.
 
 See Autodesk's [palette API](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/Palettes_UM.htm),
 [document intent creation](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/DocumentCreation_Sample.htm),
@@ -316,6 +318,35 @@ Enabling persists across launches. To disable it, close Fusion and run:
 
 Omitting both flags preserves its current startup setting. No vendor binaries
 are modified or redistributed.
+
+## False desktop “not responding” popups
+
+On the tested GNOME desktop, the default health-check timeout is five seconds.
+Fusion can miss that X11 ping while still doing useful work. To suppress the
+repeated **Wait / Force Quit** dialog for Fusion in this private prefix:
+
+```sh
+./capsule window-health suppress
+```
+
+This setting persists in the private home. A container helper removes only
+`_NET_WM_PING` from windows whose class and owning process identify Fusion and
+whose `WINEPREFIX` matches this container. Window-close and focus protocols are
+preserved. Other applications and GNOME's global timeout are unchanged. This
+suppresses real hang warnings for Fusion too; it does not improve responsiveness
+or recover a genuinely stalled operation.
+
+Restore the normal window-manager checks with:
+
+```sh
+./capsule window-health restore
+```
+
+The helper restores ping on surviving windows and applies the selected policy to
+new Fusion windows. It uses the separately packaged Python Xlib dependency;
+no Wine or Autodesk binaries are patched. See the
+[window-manager protocol](https://specifications.freedesktop.org/wm/latest/ar01s06.html)
+and [Mutter's X11 ping handling](https://gitlab.gnome.org/GNOME/mutter/-/blob/main/src/x11/window-x11.c).
 
 ## Login round trip
 

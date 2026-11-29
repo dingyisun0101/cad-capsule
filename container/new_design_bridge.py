@@ -10,6 +10,7 @@ import adsk.fusion
 
 EVENT = 'cad-capsule-new-design-46ee0945'
 PICKER_ID = 'CadCapsuleChooseNewDesign'
+CLOSE_EVENT = EVENT + '-closed'
 CHOICES = {
     'Part': adsk.fusion.DesignIntentTypes.PartDesignIntentType,
     'Assembly': adsk.fusion.DesignIntentTypes.AssemblyDesignIntentType,
@@ -22,6 +23,7 @@ pending = False
 next_type = None
 picker = None
 creating = False
+closing_empty = False
 HTML = """<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -92,6 +94,9 @@ class Starting(adsk.core.ApplicationCommandEventHandler):
                 return
             args.isCanceled = True
             record('generic_new_canceled')
+            if closing_empty:
+                record('automatic_new_after_close_ignored')
+                return
             if not pending:
                 pending = True
                 # This build reports False even when the event is delivered.
@@ -99,6 +104,25 @@ class Starting(adsk.core.ApplicationCommandEventHandler):
         except Exception:
             pending = False
             record('starting_error', traceback=traceback.format_exc())
+
+
+class DocumentClosed(adsk.core.DocumentEventHandler):
+    def notify(self, args):
+        global closing_empty
+        if app.documents.count == 0:
+            closing_empty = True
+            # Fusion synchronously requests a new document after this event.
+            # Clear the guard on the next event-loop turn, so an explicit New
+            # from Home still opens the chooser.
+            app.fireCustomEvent(CLOSE_EVENT)
+        if picker and picker.isValid:
+            picker.isVisible = False
+
+
+class CloseFinished(adsk.core.CustomEventHandler):
+    def notify(self, args):
+        global closing_empty
+        closing_empty = False
 
 
 class Incoming(adsk.core.HTMLEventHandler):
@@ -176,21 +200,28 @@ def run(context):
         event.add(deferred)
         starting = Starting()
         app.userInterface.commandStarting.add(starting)
-        handlers.extend([starting, deferred])
+        closed = DocumentClosed()
+        app.documentClosed.add(closed)
+        close_finished = CloseFinished()
+        app.registerCustomEvent(CLOSE_EVENT).add(close_finished)
+        handlers.extend([starting, deferred, closed, close_finished])
         record('loaded')
     except Exception:
         record('load_error', traceback=traceback.format_exc())
 
 
 def stop(context):
-    global pending, next_type, picker
+    global pending, next_type, picker, closing_empty
     if app and handlers:
         app.userInterface.commandStarting.remove(handlers[0])
         app.unregisterCustomEvent(EVENT)
+        app.documentClosed.remove(handlers[2])
+        app.unregisterCustomEvent(CLOSE_EVENT)
     if picker and picker.isValid:
         picker.deleteMe()
     picker = None
     handlers.clear()
     pending = False
     next_type = None
+    closing_empty = False
     record('stopped')

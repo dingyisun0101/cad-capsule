@@ -109,6 +109,34 @@ jobs:
           assert reported_dpi.read_text() == "288", "Windows DPI did not match 300% scaling"
           subprocess.run(["wineserver", "-k"], check=False)
           subprocess.run(["wineserver", "-w"], check=False, timeout=30)
+          # Verify the scoped health policy against a real disposable X11
+          # window. No Fusion process or other desktop window is involved.
+          from Xlib import X, Xatom, display
+          spec = importlib.util.spec_from_file_location("health", "/usr/local/lib/cad-capsule/window_health.py")
+          health = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(health)
+          connection = health.open_display()
+          window = connection.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent, X.InputOutput, X.CopyFromParent)
+          try:
+              pid_atom = connection.intern_atom("_NET_WM_PID")
+              ping = connection.intern_atom("_NET_WM_PING")
+              delete = connection.intern_atom("WM_DELETE_WINDOW")
+              focus = connection.intern_atom("WM_TAKE_FOCUS")
+              window.set_wm_class("fusion360.exe", "fusion360.exe")
+              window.change_property(pid_atom, Xatom.CARDINAL, 32, [424242])
+              window.set_wm_protocols([delete, ping, focus])
+              connection.sync()
+              saved = {}
+              health.update_window(window, ping, pid_atom, True, saved, lambda pid: pid == 424242)
+              connection.sync()
+              assert list(window.get_wm_protocols()) == [delete, focus]
+              health.update_window(window, ping, pid_atom, False, saved, lambda pid: pid == 424242)
+              connection.sync()
+              assert list(window.get_wm_protocols()) == [delete, ping, focus]
+          finally:
+              window.destroy()
+              connection.sync()
+              connection.close()
           print("Actual Wine initialization completed without Autodesk software")
           PY
           SH

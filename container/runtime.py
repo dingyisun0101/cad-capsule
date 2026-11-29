@@ -359,11 +359,21 @@ def configure_new_design_bridge(launcher, enabled):
                 "author": "Cad Capsule", "supportedOS": "windows"}
     if enabled:
         source.write_bytes(NEW_DESIGN_TEMPLATE.read_bytes())
-        data.update({"version": "0.2", "description": {"": "Choose a design type without the stuck native selector."}})
+        data.update({"version": "0.3", "description": {"": "Choose a design type without the stuck native selector."}})
     data["runOnStartup"] = enabled
     manifest.write_text(json.dumps(data, indent=2) + "\n")
     print("New-design compatibility add-in " + ("enabled" if enabled else "disabled") +
           "; restart Fusion to apply.", flush=True)
+
+
+def configure_window_health(mode):
+    marker = state_dir() / 'suppress-fusion-ping'
+    if mode == 'suppress':
+        marker.touch(mode=0o600)
+        print('Fusion desktop health warnings suppressed for this prefix. Real Fusion hangs will also lack the desktop Wait / Force Quit popup.')
+    else:
+        marker.unlink(missing_ok=True)
+        print('Native desktop health warnings restored for Fusion.')
 
 
 def launch(override=None, webview_software=False, ui_scale=None, webview_wine=False, new_design_bridge=None):
@@ -474,6 +484,7 @@ def main(arguments=None):
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("register", "status"):
         sub.add_parser(name)
+    sub.add_parser("window-health").add_argument("mode", choices=("suppress", "restore"))
     for name in ("browser", "callback", "dxvk"):
         sub.add_parser(name).add_argument("value")
     install_parser = sub.add_parser("install")
@@ -494,7 +505,9 @@ def main(arguments=None):
                         help="Disable the new-design add-in on the next Fusion startup.")
     args = parser.parse_args(arguments)
     try:
-        if args.command == "register":
+        if args.command == "window-health":
+            configure_window_health(args.mode)
+        elif args.command == "register":
             register()
         elif args.command == "status":
             status()

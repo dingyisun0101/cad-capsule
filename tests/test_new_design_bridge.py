@@ -25,17 +25,21 @@ class NewDesignBridgeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.starting = Event()
         self.deferred = Event()
+        self.close_finished = Event()
+        self.closed = Event()
         self.picker = Mock(isValid=True, isVisible=False)
         self.picker.incomingFromHTML = Event()
         self.app = Mock()
         self.app.userInterface.commandStarting = self.starting
         self.app.userInterface.palettes.add.return_value = self.picker
-        self.app.registerCustomEvent.return_value = self.deferred
+        self.app.registerCustomEvent.side_effect = lambda name: self.close_finished if name.endswith('-closed') else self.deferred
+        self.app.documentClosed = self.closed
+        self.app.documents.count = 1
         self.app.fireCustomEvent.return_value = None
         self.design = types.SimpleNamespace(designIntent=None)
         self.app.documents.add.return_value.products.itemByProductType.return_value = self.design
         core = types.ModuleType('adsk.core')
-        for name in ('ApplicationCommandEventHandler', 'CustomEventHandler', 'HTMLEventHandler'):
+        for name in ('ApplicationCommandEventHandler', 'CustomEventHandler', 'HTMLEventHandler', 'DocumentEventHandler'):
             setattr(core, name, object)
         core.DocumentTypes = types.SimpleNamespace(FusionDesignDocumentType=0)
         core.Application = types.SimpleNamespace(get=lambda: self.app)
@@ -111,6 +115,19 @@ class NewDesignBridgeTests(unittest.TestCase):
             self.app.fireCustomEvent.assert_not_called()
         self.app.documents.add.assert_not_called()
         self.assertFalse(self.picker.isVisible)
+
+    def test_closing_last_document_does_not_show_chooser_and_later_new_still_does(self):
+        self.open_picker()
+        self.app.documents.count = 0
+        self.closed.handlers[0].notify(None)
+        self.assertFalse(self.picker.isVisible)
+        self.app.fireCustomEvent.reset_mock()
+        args = types.SimpleNamespace(commandId='NewDocumentCommand', isCanceled=False)
+        self.starting.handlers[0].notify(args)
+        self.assertTrue(args.isCanceled)
+        self.app.fireCustomEvent.assert_not_called()
+        self.close_finished.handlers[0].notify(None)
+        self.open_picker()
 
     def test_open_and_explicit_design_commands_are_unchanged(self):
         for command_id in ('OpenCommandNew', 'NewFromLocalCommand', 'NewSingleDocumentCommand',

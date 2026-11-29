@@ -14,6 +14,7 @@ ALLOWED = frozenset({
     "tests/test_runtime.py", "tests/test_launcher.py", "tests/test_publication.py",
     "host/browser_bridge.py", "tests/test_browser_bridge.py",
     "container/new_design_bridge.py", "tests/test_new_design_bridge.py",
+    "container/window_health.py", "tests/test_window_health.py",
 })
 SECRETS = [
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),

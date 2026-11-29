@@ -50,6 +50,14 @@ class RuntimeTests(unittest.TestCase):
         (folder / "appwiz.cpl").write_bytes(metadata)
         return self.home / "runner", name
 
+    def test_window_health_policy_is_explicit_persistent_and_reversible(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runtime.main(['window-health', 'suppress']), 0)
+            marker = runtime.state_dir() / 'suppress-fusion-ping'
+            self.assertTrue(marker.is_file())
+            self.assertEqual(runtime.main(['window-health', 'restore']), 0)
+            self.assertFalse(marker.exists())
+
     def test_new_design_addin_can_be_enabled_and_disabled_without_changing_other_files(self):
         launcher = self.product("test-version")
         template = ROOT / "container/new_design_bridge.py"

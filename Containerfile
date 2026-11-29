@@ -17,7 +17,7 @@ RUN case "$WINE_CHANNEL" in stable|staging|devel) ;; *) exit 2 ;; esac && \
     apt-get update && apt-get install -y --install-recommends \
     "winehq-${WINE_CHANNEL}${WINE_VERSION:+=$WINE_VERSION}" \
     firefox dbus dbus-x11 xdg-utils desktop-file-utils libglib2.0-bin \
-    python3 tzdata fonts-liberation fonts-dejavu-core mesa-utils vulkan-tools \
+    python3 python3-xlib tzdata fonts-liberation fonts-dejavu-core mesa-utils vulkan-tools \
     libvulkan1 libvulkan1:i386 && \
     mkdir -p /usr/local/share/cad-capsule && \
     dpkg-query -W -f='${Package}\t${Version}\n' > /usr/local/share/cad-capsule/packages.tsv && \
@@ -25,6 +25,7 @@ RUN case "$WINE_CHANNEL" in stable|staging|devel) ;; *) exit 2 ;; esac && \
 RUN userdel -r ubuntu 2>/dev/null || true
 RUN groupadd --gid 1000 capsule && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash capsule
 COPY container/runtime.py /usr/local/lib/cad-capsule/runtime.py
+COPY container/window_health.py /usr/local/lib/cad-capsule/window_health.py
 COPY container/session.sh /usr/local/bin/capsule-session
 COPY container/*.desktop /usr/local/share/applications/
 COPY container/new_design_bridge.py /usr/local/share/cad-capsule/addins/CadCapsuleNewDesign.py

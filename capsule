@@ -384,6 +384,7 @@ def main():
                         help="Enable the persistent replacement design-type chooser.")
     design.add_argument("--native-new-design", dest="new_design_bridge", action="store_const", const=False,
                         help="Disable the new-design compatibility add-in on restart.")
+    commands.add_parser("window-health").add_argument("mode", choices=("suppress", "restore"))
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
     commands.add_parser("callback").add_argument("url")
     args = parser.parse_args()
@@ -399,6 +400,8 @@ def main():
             up()
         elif args.command == "stop":
             stop()
+        elif args.command == "window-health":
+            execute("capsule-runtime", "window-health", args.mode)
         elif args.command == "host-browser":
             configure_host_browser(args.mode == "enable")
         elif args.command == "callback":
