@@ -159,6 +159,10 @@ MIME associations route `adskidmgr:` to the callback wrapper. That wrapper passe
 the original URL as a single argument to `wine start`, using the installed
 Windows protocol registration and the same prefix. It does not guess Identity
 Manager arguments, decode the callback, or write callback URLs to relay files.
+Wine 11.23 failed a native test of a per-user-only protocol registration.
+When Autodesk registers under `HKCU\Software\Classes`, the callback wrapper
+copies that complete registration unchanged to `HKCR` before ShellExecute.
+No executable is patched and no authentication parameters are fabricated.
 The application itself may retain authentication data in its private profile.
 
 The internal browser has a dedicated profile and private D-Bus. The host home,

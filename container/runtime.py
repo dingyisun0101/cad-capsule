@@ -19,7 +19,6 @@ from urllib.parse import unquote, urlsplit
 import urllib.request
 
 
-CALLBACK_KEY = r"HKCR\adskidmgr\shell\open\command"
 CALLBACK_SCHEMES = {"adskidmgr", "adsk.idmgr"}
 
 
@@ -169,17 +168,35 @@ def validate_url(value, schemes):
     return value  # Never decode or reconstruct an OAuth callback.
 
 
-def callback_registered(scheme="adskidmgr"):
+def callback_registration(scheme):
     if scheme not in CALLBACK_SCHEMES:
         raise ValueError("Unsupported callback protocol.")
-    key = rf"HKCR\{scheme}\shell\open\command"
-    return wine("reg", "query", key, "/ve", capture=True).returncode == 0
+    # Prefer the vendor's per-user registration, matching Windows precedence.
+    for base in (r"HKCU\Software\Classes", "HKCR"):
+        key = rf"{base}\{scheme}\shell\open\command"
+        if wine("reg", "query", key, "/ve", capture=True).returncode == 0:
+            return rf"{base}\{scheme}"
+    return None
+
+
+def callback_registered(scheme="adskidmgr"):
+    return callback_registration(scheme) is not None
 
 
 def callback(value):
     value = validate_url(value, CALLBACK_SCHEMES)
-    if not (prefix() / "system.reg").is_file() or not callback_registered(urlsplit(value).scheme.lower()):
+    if not (prefix() / "system.reg").is_file():
         raise ValueError("No Autodesk callback registration in this Wine prefix. Finish installation first.")
+    scheme = urlsplit(value).scheme.lower()
+    source = callback_registration(scheme)
+    if source is None:
+        raise ValueError("No Autodesk callback registration in this Wine prefix. Finish installation first.")
+    if source.startswith("HKCU\\"):
+        # Wine 11.23 did not resolve a per-user-only protocol in an actual
+        # ShellExecute test. Copy the vendor registration verbatim, including
+        # its command and argument syntax, rather than inventing a launcher.
+        if wine("reg", "copy", source, rf"HKCR\{scheme}", "/s", "/f", capture=True).returncode:
+            raise ValueError("Cannot expose the vendor callback registration to Wine.")
     # ShellExecute uses the installed Windows protocol command and its arguments.
     # In particular, do not guess Identity Manager's command-line syntax.
     if wine("start", value, capture=True).returncode:

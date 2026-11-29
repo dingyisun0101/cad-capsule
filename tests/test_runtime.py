@@ -121,7 +121,22 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 1)) as wine:
             with self.assertRaises(ValueError):
                 runtime.callback("adskidmgr:/login?code=EXAMPLE")
-            self.assertEqual(wine.call_count, 1)
+            self.assertEqual(wine.call_count, 2)
+
+    def test_callback_recognizes_vendor_per_user_registration(self):
+        self.initialized()
+        uri = "adsk.idmgr:/login?code=EXAMPLE&state=EXAMPLE"
+        with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine:
+            runtime.callback(uri)
+        self.assertEqual(wine.call_args_list[0].args, ("reg", "query", r"HKCU\Software\Classes\adsk.idmgr\shell\open\command", "/ve"))
+        self.assertEqual(wine.call_args_list[1].args, ("reg", "copy", r"HKCU\Software\Classes\adsk.idmgr", r"HKCR\adsk.idmgr", "/s", "/f"))
+        self.assertEqual(wine.call_args_list[2].args, ("start", uri))
+
+    def test_callback_does_not_launch_if_registry_copy_fails(self):
+        self.initialized()
+        with patch.object(runtime, "wine", side_effect=[subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 1)]) as wine, self.assertRaises(ValueError):
+            runtime.callback("adskidmgr:/login?code=EXAMPLE")
+        self.assertEqual(wine.call_count, 2)
 
     def test_rejects_other_protocols_and_control_characters(self):
         for uri in ("file:///etc/passwd", "https://example.com/", "adskidmgr:/login\ncode=EXAMPLE", "adskidmgr:/x\0", ""):
