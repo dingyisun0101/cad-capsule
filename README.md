@@ -190,7 +190,7 @@ separate Wine browser compatibility mode. Close Fusion before restarting:
 
 ```sh
 ./capsule stop
-./capsule launch --webview-wine --ui-scale 1.5
+./capsule launch --webview-wine --ui-scale 3
 ```
 
 This mode selects Qt's OpenGL compositor with `QSG_RHI_BACKEND=opengl` and
@@ -207,8 +207,16 @@ and [graphics backend controls](https://doc.qt.io/qt-6.8/qtwebengine-features.ht
 
 In the actual installation test, this combination let Home finish loading and
 reach its ready state, with renderer threads running and no shared-DXGI-texture
-errors. Qt reported OpenGL. Visual confirmation of the Home panel and left
-stripe is still pending. No vendor binaries were modified or redistributed.
+errors. Qt reported OpenGL, and visual testing confirmed the white stripe was
+gone. The local launch was then changed to 300% scaling.
+
+Keep the installer-created shortcut or `FusionLauncher.exe` as the launch target.
+In a direct `Fusion360.exe` diagnostic launch, the bundled Node document service
+exited with `open EISDIR` while initializing standard error, and New Design
+hung. Returning to the installer-created shortcut let that service connect and
+initialize, and the startup document completed in 3.25 seconds. Creating another
+design interactively still needs verification. No vendor binaries were modified
+or redistributed.
 
 ## Login round trip
 
