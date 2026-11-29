@@ -378,7 +378,7 @@ def main():
     webview.add_argument("--webview-wine", action="store_true",
                          help="Use Qt OpenGL and disable the embedded Windows browser sandbox for this launch.")
     launch_parser.add_argument("--ui-scale", type=float, default=os.environ.get("CAPSULE_UI_SCALE"),
-                               help="Qt UI scale, e.g. 1.5 for 150%%; defaults to CAPSULE_UI_SCALE.")
+                               help="Private Wine desktop scale, e.g. 3 for 300%%; persists; defaults to CAPSULE_UI_SCALE.")
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
     commands.add_parser("callback").add_argument("url")
     args = parser.parse_args()

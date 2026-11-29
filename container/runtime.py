@@ -319,6 +319,15 @@ def configure_fusion_cpp_runtime():
         raise ValueError("Cannot configure Fusion's installed C++ runtime.")
 
 
+def configure_ui_scale(scale):
+    """Set the private Wine desktop's native DPI, as winecfg does."""
+    dpi = round(96 * scale)
+    if wine("reg", "add", r"HKCU\Control Panel\Desktop", "/v", "LogPixels",
+            "/t", "REG_DWORD", "/d", str(dpi), "/f", capture=True).returncode:
+        raise ValueError("Cannot configure the private Wine desktop DPI.")
+    print(f"Wine desktop UI scale: {scale:.0%} ({dpi} DPI). Restart existing Wine applications to apply.", flush=True)
+
+
 def launch(override=None, webview_software=False, ui_scale=None, webview_wine=False):
     if webview_software and webview_wine:
         raise ValueError("Choose one embedded browser rendering mode.")
@@ -359,7 +368,10 @@ def launch(override=None, webview_software=False, ui_scale=None, webview_wine=Fa
                        "QT_QUICK_BACKEND": ""}
         print("Wine webview compatibility: Qt OpenGL; embedded Windows browser sandbox disabled.", flush=True)
     if ui_scale is not None:
-        environment["QT_SCALE_FACTOR"] = format(ui_scale, "g")
+        configure_ui_scale(ui_scale)
+        # Fusion resets QT_SCALE_FACTOR during startup. Let its automatic
+        # scaling read native Windows DPI; avoid multiplying it a second time.
+        environment["QT_SCALE_FACTOR"] = ""
     return wine(*arguments, cwd=str(path.parent), extra_env=environment or None).returncode
 
 
@@ -431,7 +443,7 @@ def main(arguments=None):
                          help="Use Qt WebEngine/Quick software rendering for this launch only.")
     webview.add_argument("--webview-wine", action="store_true",
                          help="Use Qt OpenGL and disable the embedded Windows browser sandbox for this launch.")
-    launch_parser.add_argument("--ui-scale", type=float, help="Qt UI scale for this launch, e.g. 1.5 for 150%%.")
+    launch_parser.add_argument("--ui-scale", type=float, help="Set private Wine desktop DPI, e.g. 3 for 300%%; persists across launches.")
     args = parser.parse_args(arguments)
     try:
         if args.command == "register":

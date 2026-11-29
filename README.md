@@ -179,11 +179,22 @@ out and the left panel remained blank. Rebuild the image after updating the
 source to add these options.
 
 For small text and controls on a high-resolution display, use
-`./capsule launch --ui-scale 1.5` for 150% Qt UI scaling. The supported range is
+`./capsule launch --ui-scale 3` for 300% Wine desktop UI scaling. The supported range is
 0.5–4.0. `CAPSULE_UI_SCALE` supplies a default; an explicit flag takes precedence.
-Scaling can be combined with `--webview-software`. It applies to the launched
-Qt application and its children, leaving the host desktop and Chrome settings
-unchanged. See [Qt high-DPI scaling](https://doc.qt.io/qt-6/highdpi.html#qt-scale-factor).
+Close Fusion and stop its container before changing this setting. The option
+sets `HKCU\Control Panel\Desktop\LogPixels` to the nearest integer DPI at
+`96 × scale`, using the same setting as Wine's graphics configuration. It
+persists in the private Wine prefix and affects other Wine applications there;
+omitting the flag retains it. Use `--ui-scale 1` to restore 96 DPI. Host desktop
+and Chrome settings are unchanged. Scaling works with either browser mode.
+
+The earlier `QT_SCALE_FACTOR` approach did not change Fusion's UI: its effective
+Qt factor remained 1.0. With native Wine DPI set to 288, Qt enabled native
+high-DPI scaling and all six observed browser renderers reported an actual
+device scale of 3. The launcher clears the global Qt multiplier when setting
+native DPI to avoid multiplying the scale twice. See Wine's
+[DPI configuration implementation](https://github.com/wine-mirror/wine/blob/master/programs/winecfg/x11drvdlg.c)
+and [Qt's platform DPI guidance](https://doc.qt.io/qt-6/highdpi.html#configuring).
 
 For a blank embedded Home page or data panel on the tested Wine setup, use the
 separate Wine browser compatibility mode. Close Fusion before restarting:
@@ -208,15 +219,20 @@ and [graphics backend controls](https://doc.qt.io/qt-6.8/qtwebengine-features.ht
 In the actual installation test, this combination let Home finish loading and
 reach its ready state, with renderer threads running and no shared-DXGI-texture
 errors. Qt reported OpenGL, and visual testing confirmed the white stripe was
-gone. The local launch was then changed to 300% scaling.
+gone. Native Wine DPI was subsequently set to 288 for a 300% scale test.
 
 Keep the installer-created shortcut or `FusionLauncher.exe` as the launch target.
 In a direct `Fusion360.exe` diagnostic launch, the bundled Node document service
 exited with `open EISDIR` while initializing standard error, and New Design
 hung. Returning to the installer-created shortcut let that service connect and
-initialize, and the startup document completed in 3.25 seconds. Creating another
-design interactively still needs verification. No vendor binaries were modified
-or redistributed.
+initialize, and the startup document completed in 3.25 seconds. This did not
+resolve the later New Design wait. A live trace resolved that wait to
+`DocumentTypeSelectorDialog::show`: the visible "What do you want to create?"
+selector was awaiting a design choice. Select a design type and click Create.
+Autodesk also documents Ctrl+N as the shortcut to create the default design
+directly. The end-to-end interactive test remains pending. See
+[Autodesk's design creation workflow](https://help.autodesk.com/cloudhelp/ENU/Fusion-Designs/files/ASM-CREATE-DESIGN.htm).
+No vendor binaries were modified or redistributed.
 
 ## Login round trip
 

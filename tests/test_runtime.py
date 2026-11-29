@@ -223,14 +223,19 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.launch(str(program)), 0)
             self.assertEqual(runtime.wine("--version").returncode, 0)
             self.assertEqual(os.environ["QTWEBENGINE_CHROMIUM_FLAGS"], "--fixture-original")
-        children = [json.loads(line) for line in record.read_text().splitlines()]
+        calls = [json.loads(line) for line in record.read_text().splitlines()]
+        registry = [call for call in calls if call["arguments"][0] == "reg"]
+        self.assertEqual([call["arguments"] for call in registry], [
+            ["reg", "add", r"HKCU\Control Panel\Desktop", "/v", "LogPixels", "/t", "REG_DWORD", "/d", "144", "/f"]
+        ] * 2)
+        children = [call for call in calls if call["arguments"][0] != "reg"]
         self.assertEqual(children[0]["arguments"], [str(program)])
         self.assertEqual(children[0]["environment"], {
-            "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu", "QT_QUICK_BACKEND": "software", "QT_SCALE_FACTOR": "1.5",
+            "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu", "QT_QUICK_BACKEND": "software", "QT_SCALE_FACTOR": "",
             "WINEDLLOVERRIDES": "fixture-original", "WINEPREFIX": str(self.prefix),
             "QTWEBENGINE_DISABLE_SANDBOX": "0", "QSG_RHI_BACKEND": "fixture-original", "QT_OPENGL": "fixture-original"})
         self.assertEqual(children[1]["environment"], {
-            "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu", "QT_QUICK_BACKEND": "", "QT_SCALE_FACTOR": "1.5",
+            "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu", "QT_QUICK_BACKEND": "", "QT_SCALE_FACTOR": "",
             "WINEDLLOVERRIDES": "fixture-original", "WINEPREFIX": str(self.prefix),
             "QTWEBENGINE_DISABLE_SANDBOX": "1", "QSG_RHI_BACKEND": "opengl", "QT_OPENGL": "desktop"})
         for child in children[2:]:
@@ -241,6 +246,13 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(child["environment"]["QSG_RHI_BACKEND"], "fixture-original")
             self.assertEqual(child["environment"]["QT_OPENGL"], "fixture-original")
         self.assertEqual(before, {p.relative_to(self.prefix): p.read_bytes() for p in self.prefix.rglob('*') if p.is_file()})
+
+    def test_native_dpi_failure_does_not_launch_an_application(self):
+        program = self.product("installed")
+        with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 1)) as wine, self.assertRaises(ValueError):
+            runtime.launch(str(program), ui_scale=3)
+        wine.assert_called_once_with("reg", "add", r"HKCU\Control Panel\Desktop", "/v", "LogPixels",
+                                     "/t", "REG_DWORD", "/d", "288", "/f", capture=True)
 
     def test_conflicting_webview_modes_do_not_start_wine(self):
         with patch.object(runtime, "wine") as wine, self.assertRaises(ValueError):

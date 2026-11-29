@@ -97,6 +97,16 @@ jobs:
                   break
               time.sleep(0.1)
           assert received.read_text() == uri, "Long callback was not preserved as one argument"
+          # Verify native Windows DPI, rather than only checking a Qt variable.
+          # The probe is original project code and contains no vendor files.
+          dpi_source = runtime.prefix() / "drive_c/capsule-dpi-test.c"
+          dpi_program = runtime.prefix() / "drive_c/capsule-dpi-test.exe"
+          dpi_source.write_text('#define _WIN32_WINNT 0x0A00\n#include <windows.h>\n#include <stdio.h>\n' + r'int main(void){FILE *out;SetProcessDPIAware();out=fopen("C:\\capsule-dpi-result.txt","w");if(!out)return 2;fprintf(out,"%u",GetDpiForSystem());fclose(out);return 0;}' + '\n')
+          subprocess.run(["x86_64-w64-mingw32-gcc", str(dpi_source), "-luser32", "-o", str(dpi_program)], check=True)
+          runtime.configure_ui_scale(3)
+          assert runtime.wine(str(dpi_program)).returncode == 0, "DPI probe failed"
+          reported_dpi = runtime.prefix() / "drive_c/capsule-dpi-result.txt"
+          assert reported_dpi.read_text() == "288", "Windows DPI did not match 300% scaling"
           subprocess.run(["wineserver", "-k"], check=False)
           subprocess.run(["wineserver", "-w"], check=False, timeout=30)
           print("Actual Wine initialization completed without Autodesk software")
