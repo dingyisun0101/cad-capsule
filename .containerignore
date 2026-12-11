@@ -3,6 +3,9 @@
 !Containerfile
 !container/
 !container/runtime.py
+!container/scripting.py
+!container/materials.py
+!container/shell_folders.c
 !container/window_health.py
 !container/new_design_bridge.py
 !container/session.sh

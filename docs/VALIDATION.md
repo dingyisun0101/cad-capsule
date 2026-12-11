@@ -2,10 +2,10 @@
 
 [Setup](../README.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
-These are local observations from November 28–29, 2026, plus the scope of the
-public automated checks. They establish compatibility on one PC, not general
-Fusion support under Wine. Private installers, payloads, logs, screenshots,
-account data, and test designs are not published.
+These are local observations from November 28–29 and December 7–10, 2026, plus
+the scope of the public automated checks. They establish compatibility on one
+PC, not general Fusion support under Wine. Private installers, payloads, logs,
+screenshots, account data, and test designs are not published.
 
 ## Tested environment
 
@@ -16,10 +16,11 @@ account data, and test designs are not published.
 | Host driver | NVIDIA 580.178.04 |
 | Container | Ubuntu 24.04 userland, rootless Podman, private persistent home |
 | Wine | Staging 11.23 |
-| Fusion | 2706.1.17 from the official Windows streaming installer |
+| Fusion | 2706.1.17 initially; updated through the official streamer to 2707.1.23 |
 | CAD graphics | Official DXVK 3.2; D3D11 overrides scoped to `Fusion360.exe` |
 | Embedded browser | `--webview-wine` |
-| Current local UI scale | 175% native Wine DPI (168 DPI) |
+| UI scale during the original checks | 175% native Wine DPI (168 DPI) |
+| Current local UI preference | 200% native Wine DPI (192 DPI) |
 | Sign-in browser | Existing host Chrome with the optional return-link relay |
 
 ## Actual application checks
@@ -37,7 +38,7 @@ account data, and test designs are not published.
 | Replacement chooser | Automated checks through its HTML controls created exactly one Part, Assembly, and Hybrid document with the requested intent and returned to `SelectCommand`. Cancel created none. The user confirmed the chooser works interactively. |
 | Closing the final design | The bridge ignored Fusion's automatic New request after close; a later explicit New still opened the chooser. |
 | Profile menu | The user confirmed My Profile, My Account, and Preferences work after restart. Other account/subscription operations were not exhaustively tested. |
-| DPI | Native 300% and 200% settings produced matching renderer scales. The final local preference was reduced to 175%. |
+| DPI | Native 300% and 200% settings produced matching renderer scales. The original checks ended at 175%; the current local preference is 200%. |
 | Desktop warnings | Scoped ping suppression/restoration was checked with a disposable X11 window and against the local Fusion configuration; global GNOME timeout remained unchanged. |
 
 The installer used for the initial check had SHA-256
@@ -50,6 +51,102 @@ authenticate future user-supplied installers. The DXVK archive digest matched
 Temporary application probes were removed after testing. Desktop automation was
 unavailable for these checks; API-driven results and the user's interactive
 confirmations are identified separately above.
+
+## Python scripting procedure, December 7
+
+The active Fusion deployment still reported 2706.1.17.0 with Windows 64-bit
+CPython 3.14.7 under Wine Staging 11.23. The existing Python New Design add-in
+logged successful creation in the active session. Separate interpreter checks
+passed file I/O, SQLite, compression, SSL-context creation, Windows API calls,
+and spawning a child Python process. Those checks alone do not establish HTTPS
+connectivity or compatibility of arbitrary third-party packages.
+
+The [Python procedure](PYTHON.md) was applied without restarting Fusion:
+
+- `setup` created a private Windows venv and installed its bundled pip using
+  offline `ensurepip`. It reused the environment on later operations.
+- `new`, `install`, and `check` prepared an empty `ExampleScript` in the shared
+  Projects folder, with valid syntax, lock metadata, and dependency consistency.
+- An original temporary pure-Python wheel installed from a local wheelhouse
+  without an index. Its module imported, and its function returned 42.
+- Reinstalling replayed the hashed lock. Altering the wheel archive caused
+  rejection, preserving the previous installed module and lock.
+- A separate default-PyPI install resolved Requests 2.34.2 and four dependencies,
+  generating a five-package lock. Requests and charset-normalizer imported;
+  the latter's target contained Windows `cp314-win_amd64.pyd` extension files.
+  A Requests HTTPS call to public PyPI returned the expected project metadata.
+  This temporary script and its dependencies were removed afterward.
+- Windows Python could read the script through Fusion's C: default discovery
+  path, whose container symlink targets the shared Projects folder.
+- Interpreter/DLL digests were unchanged, and pip remained absent from the
+  vendor Python's site-packages. The temporary fixture script and wheelhouse
+  were removed; the editable starter and private tooling remain.
+
+The updated local image was built on the retained free-dependency image to
+preserve its Wine/package versions. An isolated image smoke check confirmed the
+helper's executable entry point, source syntax, Wine version, and absence of an
+Autodesk payload. The running container received the same helper; the new image
+is selected for its next recreation. No initialized container was committed to
+an image, and no image was published.
+
+The source suite passed 86 checks, including interpreter selection, script
+ownership, Windows name collisions, venv reuse, lock replay, failure rollback,
+and CLI argument preservation. The new script's interactive Run button, other
+third-party packages such as NumPy, private indexes, and editor/debugger integration
+were not verified. Core in-process Python API evidence comes from the existing
+add-in and earlier modeling probes, not from the standalone tooling checker.
+
+## Update repair and library caching, December 8
+
+The auto-update downloaded its payload but failed in `CREATE_LAUNCH_ITEMS` when
+a Windows known-folder lookup returned `0x80070003`. Quick Launch, User Pinned,
+and ImplicitAppShortcuts were missing in the Wine profile. The private repair
+created those folders using `SHGetKnownFolderPath` with `KF_FLAG_CREATE`, created
+the User Pinned TaskBar child, and verified ordinary flag-zero lookups. A stopped
+prefix snapshot was retained privately before retrying the official updater.
+
+The updater exited successfully and reported completion. Windows file-version
+inspection confirmed 2707.1.23.0, and a subsequent Fusion API probe reported
+2707.1.23 with startup complete. The vendor shortcut/launcher targeted the new
+deployment. Windows CPython remained 3.14.7; the private tooling and existing
+scripts were refreshed for the new deployment without replacing their sources.
+
+An original temporary add-in queued native material-service requests on Fusion's
+main thread. The current appearance store finished with 408 assets: 371 newly
+downloaded and 37 already installed. The physical store contained 327 installed
+records; legacy stores were installed too. Referenced texture basenames all
+resolved to nonempty local resource files, and the native service log contained
+no errors during the bulk downloads. The helper was stopped and its automatic
+startup disabled. No material was applied to a user design. These checks do not
+establish that every material renders correctly or that Fusion can operate
+offline.
+
+The installer-source update incorporates the known-folder preflight as an
+original compiled Windows helper and provides [repeatable library commands](MATERIALS.md).
+It passed 70 focused unit checks plus Python/shell syntax and source publication
+checks. At the user's request, this source update was not rebuilt into an image,
+installed, or launch-tested. The preceding live repair/download results came
+from the private diagnostic helpers; they do not constitute an integration test
+of the new packaged helpers.
+
+## Window resize recovery, December 10
+
+The user reported that maximizing could close Fusion or enlarge its frame
+without resizing the application contents. A full container/Wine restart was
+performed while retaining the private prefix and saved projects. Subsequent
+native window checks showed both the main client and its child windows resizing,
+and the user reported the issue fixed. This recovery did not include a renderer,
+driver, Wine version, or application-binary change.
+
+The precise cause was not established. Stale window/DPI state is a working
+hypothesis. **Occasional full Wine restarts remain necessary at this stage**;
+this observation is not a durable fix or a long-session reliability result.
+The [restart procedure](TROUBLESHOOTING.md#restart-the-full-wine-session) requires
+saving and closing Fusion before stopping the container.
+
+Temporary startup diagnostics were disabled and their queued requests cleared.
+Test designs and diagnostic startup actions are not part of the normal launcher
+or the published image.
 
 ## Public automated checks
 
@@ -74,13 +171,22 @@ behavior. `./capsule status` deliberately reports observations and leaves
 `installation_verified` false; the actual checks above are separate evidence.
 See [contributor instructions](../CONTRIBUTING.md) for running source checks.
 
+The December 10 consolidation passed all 105 source unit tests, Python and shell
+syntax checks, local documentation links, and the staged publication checks.
+It did not rebuild the image, install Fusion, or launch the application. The
+packaged updater/material helpers still need their own integration validation;
+the earlier private live checks do not replace it.
+
 ## Remaining limits
 
 Full production workflows, long sessions, cloud collaboration, manufacturing,
-simulation, WebView2-dependent features, application updates, other hardware, and
-other Wine/driver combinations remain unverified. Local API modeling is a smoke
-test, not coverage of every interactive tool. A complete user-driven save,
-restart, and reopen acceptance pass should be repeated for each new environment.
+simulation, WebView2-dependent features, updates beyond the one recorded above,
+other hardware, and other Wine/driver combinations remain unverified. Local API
+modeling is a smoke test, not coverage of every interactive tool. A complete
+user-driven save, restart, and reopen acceptance pass should be repeated for each
+new environment.
+Intermittent UI/window faults can still require the full Wine restart documented
+above; closing only the Fusion window is not always sufficient recovery.
 
 The native selector remains a known compatibility problem. The replacement
 chooser, disabled embedded-browser sandbox, and optional desktop-warning policy

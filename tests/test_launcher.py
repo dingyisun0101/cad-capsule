@@ -50,6 +50,18 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(launcher.main(), 0)
                 execute.assert_called_once_with('capsule-runtime', 'window-health', mode)
 
+    def test_scripting_arguments_are_forwarded_without_shell_or_host_path_changes(self):
+        arguments = ['install', 'Example', '--wheelhouse', '/projects/my wheels', '--offline']
+        with patch.object(sys, 'argv', ['capsule', 'python', *arguments]), patch.object(launcher.shutil, 'which', return_value='/fixture/podman'), patch.object(launcher, 'execute') as execute:
+            self.assertEqual(launcher.main(), 0)
+        execute.assert_called_once_with('capsule-python', *arguments)
+
+    def test_material_arguments_are_forwarded_without_launching_fusion(self):
+        arguments = ['download', '--timeout', '1200']
+        with patch.object(sys, 'argv', ['capsule', 'materials', *arguments]), patch.object(launcher.shutil, 'which', return_value='/fixture/podman'), patch.object(launcher, 'execute') as execute:
+            self.assertEqual(launcher.main(), 0)
+        execute.assert_called_once_with('capsule-materials', *arguments)
+
     def test_new_design_enable_and_disable_are_forwarded(self):
         for mode in ("--new-design-bridge", "--native-new-design"):
             with self.subTest(mode=mode), patch.object(launcher.shutil, "which", return_value="/fixture/podman"), patch.object(launcher, "execute") as execute, patch.object(sys, "argv", ["capsule", "launch", mode, "--ui-scale", "1.75"]):

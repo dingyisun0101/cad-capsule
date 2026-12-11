@@ -21,6 +21,9 @@ license/authentication bypasses. Read [publication boundaries](docs/LEGAL.md).
 | `container/runtime.py` | Wine initialization, installer/launcher, callback routing, optional runtime settings |
 | `container/new_design_bridge.py` | Original Fusion add-in template with a local HTML chooser |
 | `container/window_health.py` | Optional prefix/process-scoped X11 ping policy |
+| `container/scripting.py` | Fusion interpreter selection, private package tooling, script scaffolds and dependency locks |
+| `container/shell_folders.c` | Original Windows known-folder preflight, compiled during image build |
+| `container/materials.py` | Private material-cache CLI and temporary main-thread Fusion download add-in |
 | `tests/` | Original fixtures and unit tests; no vendor payloads or credentials |
 | `tools/check_publication.py` | Exact Git-index allowlist and private/binary-content checks |
 | `docs/` | Troubleshooting, validation evidence, and licensing policy |
@@ -68,6 +71,9 @@ Keep these tested constraints explicit during refactoring:
 
 - Run the official Windows installer in a persistent session. Its bootstrapper's
   exit does not imply its downloader children have finished.
+- Prepare shortcut folders through Windows known-folder APIs before both install
+  and launch. Verify normal lookups after creating the missing folders; do not
+  relocate folders or patch the updater.
 - Launch through the installed shortcut or complete `FusionLauncher.exe`
   deployment. Preserve per-application DLL scope and existing user overrides.
 - Pass browser/callback URLs unchanged as single arguments without a shell.
@@ -85,6 +91,15 @@ Keep these tested constraints explicit during refactoring:
 - Scope the health policy to the Fusion window class, owning executable, and
   exact private prefix. Preserve all protocols except the optional ping removal;
   do not change global desktop timeouts or relax X authorization.
+- Discover the running Fusion deployment and verify its Windows Python ABI.
+  Keep package tooling out of the vendor tree, replay dependency hashes, and
+  preserve old script dependencies on a failed installation. Script-local
+  directories do not create separate interpreters inside Fusion. See the
+  [Python procedure](docs/PYTHON.md) for the supported commands and ownership.
+- Keep material downloads in the native service and the private prefix. A queued
+  request is not completion. Preserve installed state 6 as well as downloaded
+  state 7, use atomic nonce-tagged messages, and stop the temporary helper after
+  each job. Never ship cached definitions/textures in source or the image.
 
 See [troubleshooting](docs/TROUBLESHOOTING.md) for the rationale and primary API
 references. Avoid broad rewrites of authentication or Wine compatibility paths
@@ -97,6 +112,11 @@ fixture, and a successful Fusion login establish different things. For actual
 application checks, use your own authorized installation and keep artifacts
 outside the checkout. Do not restart a user's session or close designs without
 ensuring their work is saved.
+
+Keep temporary diagnostics opt-in and disable their automatic startup and queued
+requests after use. Normal launch must not open diagnostic designs. Record a
+successful Wine restart as recovery, not proof that an intermittent UI fault is
+fixed; occasional full-session restarts are still a current limitation.
 
 Update [validation evidence](docs/VALIDATION.md) when compatibility results
 change, and keep the README focused on the current setup. Report failures with

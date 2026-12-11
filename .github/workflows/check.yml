@@ -25,7 +25,7 @@ jobs:
       - name: Check installed tools without initializing proprietary software
         run: |
           docker run --rm --entrypoint /bin/sh cad-capsule:ci -c \
-            'wine --version && firefox --version && capsule-runtime --help && test -s /usr/local/share/cad-capsule/packages.tsv'
+            'wine --version && firefox --version && capsule-runtime --help && capsule-python setup --help && capsule-materials --help && test -s /usr/local/share/cad-capsule/packages.tsv'
       - name: Check persistent session and internal URL registration without Autodesk software
         run: |
           docker run --detach --name capsule-session-test \

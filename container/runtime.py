@@ -22,6 +22,7 @@ import urllib.request
 CALLBACK_SCHEMES = {"adskidmgr", "adsk.idmgr"}
 NEW_DESIGN_ID = "46ee0945-92aa-4143-b872-7641df844189"
 NEW_DESIGN_TEMPLATE = Path("/usr/local/share/cad-capsule/addins/CadCapsuleNewDesign.py")
+SHELL_FOLDERS = Path("/usr/local/lib/cad-capsule/shell-folders.exe")
 
 
 def home():
@@ -140,6 +141,18 @@ def prefix_ready():
     return marker.is_file() and marker.read_text() == "1\n"
 
 
+def prepare_shell_folders():
+    """Create updater-required known folders through Windows, without relocating them.
+
+    Wine may omit Quick Launch, User Pinned, and ImplicitAppShortcuts. The
+    Autodesk updater's later shortcut refresh then fails with 0x80070003.
+    The original helper uses KF_FLAG_CREATE and verifies ordinary lookups;
+    it runs for existing prefixes too, before any installer or app launch.
+    """
+    if not SHELL_FOLDERS.is_file() or wine(SHELL_FOLDERS, capture=True, timeout=60).returncode:
+        raise ValueError("Cannot prepare Windows shortcut folders. Rebuild the image and inspect the private prefix.")
+
+
 def initialize():
     prepare_components()
     prefix().mkdir(parents=True, exist_ok=True)
@@ -154,6 +167,7 @@ def initialize():
     ):
         if wine(*arguments, capture=True).returncode:
             raise ValueError("Wine browser configuration failed.")
+    prepare_shell_folders()
     register()
     marker = prefix() / ".cad-capsule-initialized"
     temporary = marker.with_suffix(".tmp")
@@ -288,11 +302,40 @@ def install(value, arguments):
     return result.returncode
 
 
+def launcher_target(launcher):
+    """Validate the vendor INI's app target, including split launcher deployments.
+
+    The updated launcher can occupy its own production directory. Read its
+    UTF-16/UTF-8 metadata without executing the command or guessing a version;
+    require one quoted Fusion executable under the same production root.
+    """
+    try:
+        if not launcher.resolve().is_relative_to(prefix().resolve()):
+            return None
+        raw = launcher.with_suffix(".exe.ini").read_bytes()
+        if len(raw) > 65536:
+            return None
+        text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+        config = configparser.ConfigParser(interpolation=None)
+        config.read_string(text)
+        command = config.get("Launcher", "cmd")
+        match = re.fullmatch(r'("{1,2})([cC]:\\[^"\r\n]+\\Fusion360\.exe)\1', command, re.IGNORECASE)
+        if match is None:
+            return None
+        target = (prefix() / "drive_c" / match[2][3:].replace("\\", "/")).resolve()
+        if (target.parent.parent != launcher.parent.parent.resolve()
+                or not target.is_relative_to(prefix().resolve()) or not target.is_file()):
+            return None
+        return target
+    except (OSError, UnicodeError, configparser.Error):
+        return None
+
+
 def launch_candidates():
-    """Require adjacent core files; ignore incomplete downloads and cached EXEs."""
+    """Require a real vendor-configured target; ignore incomplete/cache-only EXEs."""
     candidates = []
     for path in prefix().glob("drive_c/users/*/AppData/Local/Autodesk/webdeploy/production/*/FusionLauncher.exe"):
-        if (path.parent / "Fusion360.exe").is_file() and path.with_suffix(".exe.ini").is_file():
+        if path.is_file() and launcher_target(path) is not None:
             candidates.append(path)
     return sorted(candidates)
 
@@ -396,6 +439,7 @@ def launch(override=None, webview_software=False, ui_scale=None, webview_wine=Fa
             raise ValueError("Multiple installed versions found. Use status, then launch --launcher PATH.")
         else:
             raise ValueError("No installed launcher found. Complete the Windows installation first.")
+    prepare_shell_folders()
     if new_design_bridge is not None:
         configure_new_design_bridge(path, new_design_bridge)
     configure_fusion_cpp_runtime()

@@ -31,6 +31,11 @@ class RuntimeTests(unittest.TestCase):
                                                   "XDG_CACHE_HOME": str(self.home / ".cache")})
         self.environment.start()
         self.addCleanup(self.environment.stop)
+        # These fixtures have no compiled Windows helper. Its subprocess
+        # contract and failure ordering are covered separately below.
+        preparation = patch.object(runtime, "prepare_shell_folders")
+        self.shell_folders = preparation.start()
+        self.addCleanup(preparation.stop)
 
     def initialized(self):
         (self.prefix / "system.reg").write_text("test registry fixture")
@@ -40,6 +45,8 @@ class RuntimeTests(unittest.TestCase):
         folder.mkdir(parents=True)
         for name in ("FusionLauncher.exe", "FusionLauncher.exe.ini", "Fusion360.exe"):
             (folder / name).write_text("test fixture, not vendor content")
+        target = "C:\\" + str((folder / "Fusion360.exe").relative_to(self.prefix / "drive_c")).replace("/", "\\")
+        (folder / "FusionLauncher.exe.ini").write_text('[Launcher]\ncmd = ""' + target + '""\n', encoding="utf-16")
         return folder / "FusionLauncher.exe"
 
     def component_fixture(self, payload):
@@ -131,6 +138,19 @@ class RuntimeTests(unittest.TestCase):
             runtime.initialize()
         self.assertFalse((self.prefix / "system.reg").exists())
         self.assertTrue(runtime.prefix_ready())
+
+    def test_shortcut_preflight_failure_does_not_mark_initialization_complete(self):
+        self.shell_folders.side_effect = ValueError("original folder failure fixture")
+        with patch.object(runtime, "prepare_components"), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)), self.assertRaises(ValueError):
+            runtime.initialize()
+        self.assertFalse(runtime.prefix_ready())
+
+    def test_shortcut_preflight_failure_prevents_vendor_launch(self):
+        program = self.product("installed")
+        self.shell_folders.side_effect = ValueError("original folder failure fixture")
+        with patch.object(runtime, "wine") as wine, self.assertRaises(ValueError):
+            runtime.launch(str(program))
+        wine.assert_not_called()
 
     def test_callback_preserves_complete_uri_and_prefix_without_a_shell(self):
         self.initialized()
@@ -225,6 +245,33 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine:
             runtime.launch()
         self.assertEqual(wine.call_args.args, ("start", "/unix", str(shortcut)))
+
+    def test_split_vendor_launcher_uses_its_utf16_configuration(self):
+        target = self.product("application")
+        launcher = self.product("thin-launcher")
+        (launcher.parent / "Fusion360.exe").unlink()
+        launcher.with_suffix(".exe.ini").write_bytes(target.with_suffix(".exe.ini").read_bytes())
+        target.unlink()
+        self.assertEqual(runtime.launch_candidates(), [launcher])
+        self.assertEqual(runtime.launcher_target(launcher), target.parent / "Fusion360.exe")
+
+    def test_stale_or_argument_bearing_launcher_target_is_not_selected(self):
+        launcher = self.product("launcher")
+        configuration = launcher.with_suffix(".exe.ini")
+        original = configuration.read_text(encoding="utf-16")
+        configuration.write_text(original.rstrip() + ' --unrecognized\n', encoding="utf-16")
+        self.assertEqual(runtime.launch_candidates(), [])
+        configuration.write_text(original, encoding="utf-16")
+        (launcher.parent / "Fusion360.exe").unlink()
+        self.assertEqual(runtime.launch_candidates(), [])
+
+    def test_launcher_metadata_cannot_select_an_executable_outside_its_production_root(self):
+        launcher = self.product("launcher")
+        outside = self.prefix / "drive_c/unrelated/Fusion360.exe"
+        outside.parent.mkdir()
+        outside.write_text("preserve original unrelated fixture")
+        launcher.with_suffix(".exe.ini").write_text('[Launcher]\ncmd = "C:\\unrelated\\Fusion360.exe"\n')
+        self.assertEqual(runtime.launch_candidates(), [])
 
     def test_webview_environments_reach_child_and_do_not_persist(self):
         program = self.product("original fixture with spaces")
@@ -402,6 +449,26 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(runtime, "checked_input", return_value=archive), self.assertRaises(ValueError):
             runtime.install_dxvk(str(archive))
         self.assertFalse((self.prefix / "drive_c/windows").exists())
+
+
+class ShellFolderTests(unittest.TestCase):
+    def test_original_helper_is_bounded_and_uses_the_current_wine_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            helper = Path(directory) / "original helper.exe"
+            helper.write_text("original fixture")
+            with patch.object(runtime, "SHELL_FOLDERS", helper), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 0)) as wine:
+                runtime.prepare_shell_folders()
+            wine.assert_called_once_with(helper, capture=True, timeout=60)
+
+    def test_missing_or_failing_helper_does_not_silently_skip_the_repair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            helper = Path(directory) / "original helper.exe"
+            with patch.object(runtime, "SHELL_FOLDERS", helper), patch.object(runtime, "wine") as wine, self.assertRaises(ValueError):
+                runtime.prepare_shell_folders()
+            wine.assert_not_called()
+            helper.write_text("original fixture")
+            with patch.object(runtime, "SHELL_FOLDERS", helper), patch.object(runtime, "wine", return_value=subprocess.CompletedProcess([], 1)), self.assertRaises(ValueError):
+                runtime.prepare_shell_folders()
 
 
 if __name__ == "__main__":

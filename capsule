@@ -387,6 +387,12 @@ def main():
     commands.add_parser("window-health").add_argument("mode", choices=("suppress", "restore"))
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
     commands.add_parser("callback").add_argument("url")
+    scripting = commands.add_parser("python", help="Set up Fusion Python scripts: setup, new, install, check.")
+    scripting.add_argument("arguments", nargs=argparse.REMAINDER,
+                           help="Use python setup --help or docs/PYTHON.md for the scripting procedure.")
+    materials = commands.add_parser("materials", help="Prepare, download, or inspect private Fusion material libraries.")
+    materials.add_argument("arguments", nargs=argparse.REMAINDER,
+                           help="See docs/MATERIALS.md; downloading requires an open signed-in Fusion session.")
     args = parser.parse_args()
     try:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", NAME):
@@ -422,6 +428,10 @@ def main():
             execute("capsule-runtime", "browser", args.url, detached=True)
         elif args.command == "status":
             execute("capsule-runtime", "status")
+        elif args.command == "python":
+            execute("capsule-python", *args.arguments)
+        elif args.command == "materials":
+            execute("capsule-materials", *args.arguments)
         elif args.command == "launch":
             if args.ui_scale is not None and not 0.5 <= args.ui_scale <= 4.0:
                 raise ValueError("UI scale must be between 0.5 and 4.0.")

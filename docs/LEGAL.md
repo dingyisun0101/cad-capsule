@@ -24,6 +24,9 @@ icons, screenshots, manuals, login data, product keys, or sample design files.
 Users obtain their installer directly from Autodesk under their own entitlement.
 Installation and downloaded application files remain in private local storage.
 No initialized prefix, application image, snapshot, or installer is released.
+Material and appearance definitions/textures obtained through Fusion's native
+service also remain private. They are not bundled with the helper, copied into
+the build context, or relicensed under MIT.
 
 The wrappers invoke the ordinary installer and Windows protocol registration.
 They do not patch/decompile Autodesk executables, disable entitlement checks,

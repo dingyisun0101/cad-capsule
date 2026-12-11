@@ -10,6 +10,13 @@ The native design-type selector still hangs under the tested Wine setup. These
 results come from one NVIDIA PC; see [validation and limits](docs/VALIDATION.md)
 for the environment and the difference between automated and interactive checks.
 
+**Current limitation: occasional full Wine restarts are still needed.** If the
+interface freezes or the contents stop following the window size, save and close
+Fusion, then stop its container before launching again. Closing and reopening
+Fusion alone can leave the existing Wine session running. See the
+[restart procedure](docs/TROUBLESHOOTING.md#restart-the-full-wine-session).
+This is a recovery workaround; the underlying intermittent fault is unresolved.
+
 Autodesk software and installers are obtained by the user at runtime. No Autodesk
 binaries, account data, designs, or initialized images are published here. Read
 [licensing and publication boundaries](docs/LEGAL.md) before contributing or
@@ -63,6 +70,13 @@ review its dialogs and agreements yourself. Matching open-source Wine Mono and
 Gecko components are cached from WineHQ using hashes from the installed Wine
 modules. Interrupted Wine initialization is retried.
 
+Before the installer runs, an original Windows helper creates and verifies the
+current user's Quick Launch, User Pinned/TaskBar, and ImplicitAppShortcuts folders.
+Launch repeats this preparation for existing prefixes. This carries the local
+update repair into new installations without changing vendor files or folder
+locations. The helper is compiled from source in a separate image-build stage;
+the cross-compiler is not installed in the runtime image.
+
 **Leave the container running until installation actually finishes.** The
 bootstrap executable can exit while its children are still downloading or
 installing. A zero exit code or discovered launcher does not establish a complete
@@ -91,7 +105,7 @@ After the Autodesk installation and its child processes have finished:
 ./capsule stop
 ./capsule dxvk "$HOME/Downloads/dxvk-X.Y.Z.tar.gz"
 ./capsule host-browser enable
-./capsule launch --webview-wine --ui-scale 1.75 --new-design-bridge
+./capsule launch --webview-wine --ui-scale 2 --new-design-bridge
 ```
 
 Replace the DXVK filename with your downloaded release. Only the x32/x64
@@ -105,7 +119,7 @@ The example uses the tested compatibility options:
 | Option | Effect and persistence |
 | --- | --- |
 | `--webview-wine` | Uses Qt OpenGL and disables Chromium GPU acceleration and the embedded Windows browser sandbox for this launch and its children. The embedded browser loses that additional isolation layer. |
-| `--ui-scale 1.75` | Sets native Wine DPI to 175% (168 DPI). Accepts 0.5–4.0; persists in the prefix. A full Wine restart is required when changing it. Use `1` to restore 96 DPI. |
+| `--ui-scale 2` | Sets native Wine DPI to 200% (192 DPI). Accepts 0.5–4.0; persists in the prefix. A full Wine restart is required when changing it. Use `1` to restore 96 DPI. |
 | `--new-design-bridge` | Installs/enables the original local Part/Assembly/Hybrid chooser. Its startup setting persists. |
 | `--native-new-design` | Disables that add-in on the next Fusion startup. Omitting both design flags preserves its current setting. |
 | `--webview-software` | Separate diagnostic mode for Qt WebEngine/Quick software rendering. Cannot be combined with `--webview-wine`; see [troubleshooting](docs/TROUBLESHOOTING.md). |
@@ -115,8 +129,10 @@ cancels the stuck native selector and defers document creation to the main event
 loop. Closing the final design does not open the chooser. No vendor executable
 is modified.
 
-Launch discovery prefers an installer-created shortcut, then a complete
-`FusionLauncher.exe` deployment. If several fallback versions exist, use
+Launch discovery prefers an installer-created shortcut, then a vendor
+`FusionLauncher.exe` whose INI points to an installed Fusion executable in the
+same production tree. The launcher and application can occupy separate
+deployment folders. If several fallback versions exist, use
 `./capsule status` and `./capsule launch --launcher '/container/path/to/FusionLauncher.exe'`.
 Keep the vendor launcher as the target; directly running `Fusion360.exe` failed
 in the local test.
@@ -144,6 +160,45 @@ relay. Re-enable host-browser mode if you move the checkout.
 
 For **No Apps Available**, missing return links, or clock mismatch errors, use the
 [troubleshooting guide](docs/TROUBLESHOOTING.md).
+
+## Python scripting
+
+After installing Fusion, prepare its Windows Python tooling and a script:
+
+```sh
+./capsule python setup
+./capsule python new MyScript
+./capsule python install MyScript
+./capsule python check MyScript
+```
+
+Edit `~/.local/share/cad-capsule/projects/scripts/MyScript/MyScript.py` on the host
+and run it from Fusion's **Scripts and Add-Ins** dialog (`Shift+S`). The helper
+selects the running Fusion deployment, creates a private pip venv, and installs
+script-local Windows dependencies with a hashed lock. It preserves Autodesk's
+Python installation and existing add-ins. See the [Python procedure](docs/PYTHON.md)
+for requirements, dependency updates, offline wheels, path mapping, and limits.
+
+## Material and appearance libraries
+
+After installation finishes, prepare the optional download helper before starting
+Fusion. If Fusion is already open, save your work before restarting it:
+
+```sh
+./capsule materials prepare
+./capsule launch --webview-wine --ui-scale 2 --new-design-bridge
+# Sign in and wait for startup to finish. Leave Fusion open for the next command.
+./capsule materials download
+./capsule materials status
+```
+
+The helper asks Fusion's native service for unfinished appearance assets in its
+current catalog. It also checks the installed physical-material stores and
+referenced texture files. Downloaded files remain in the private prefix; no
+Autodesk library is bundled in this project or its image. Successful downloads
+are retained on interruption. The temporary helper stops and disables its own
+startup afterward. See [the library procedure](docs/MATERIALS.md) for resuming,
+cache locations, and verification limits.
 
 ## Desktop health warnings
 

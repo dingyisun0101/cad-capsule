@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: MIT
 ARG BASE_IMAGE=docker.io/library/ubuntu:24.04
+FROM ${BASE_IMAGE} AS windows-helper
+RUN apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix && \
+    rm -rf /var/lib/apt/lists/*
+COPY container/shell_folders.c /tmp/shell_folders.c
+RUN x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -Os \
+    /tmp/shell_folders.c -lshell32 -lole32 -luuid -o /tmp/shell-folders.exe
+
 FROM ${BASE_IMAGE}
 ARG WINE_CHANNEL=staging
 ARG WINE_VERSION=
@@ -26,11 +33,16 @@ RUN userdel -r ubuntu 2>/dev/null || true
 RUN groupadd --gid 1000 capsule && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash capsule
 COPY container/runtime.py /usr/local/lib/cad-capsule/runtime.py
 COPY container/window_health.py /usr/local/lib/cad-capsule/window_health.py
+COPY container/scripting.py /usr/local/lib/cad-capsule/scripting.py
+COPY container/materials.py /usr/local/lib/cad-capsule/materials.py
+COPY --from=windows-helper /tmp/shell-folders.exe /usr/local/lib/cad-capsule/shell-folders.exe
 COPY container/session.sh /usr/local/bin/capsule-session
 COPY container/*.desktop /usr/local/share/applications/
 COPY container/new_design_bridge.py /usr/local/share/cad-capsule/addins/CadCapsuleNewDesign.py
 COPY LICENSE /usr/local/share/cad-capsule/LICENSE
-RUN chmod 755 /usr/local/lib/cad-capsule/runtime.py /usr/local/bin/capsule-session && \
+RUN chmod 755 /usr/local/lib/cad-capsule/runtime.py /usr/local/lib/cad-capsule/scripting.py /usr/local/lib/cad-capsule/materials.py /usr/local/bin/capsule-session && \
+    ln -s /usr/local/lib/cad-capsule/scripting.py /usr/local/bin/capsule-python && \
+    ln -s /usr/local/lib/cad-capsule/materials.py /usr/local/bin/capsule-materials && \
     ln -s /usr/local/lib/cad-capsule/runtime.py /usr/local/bin/capsule-runtime && \
     ln -s /usr/local/lib/cad-capsule/runtime.py /usr/local/bin/capsule-browser && \
     ln -s /usr/local/lib/cad-capsule/runtime.py /usr/local/bin/capsule-callback && \

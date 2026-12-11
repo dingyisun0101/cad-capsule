@@ -6,6 +6,33 @@ Save your work and close Fusion before `./capsule stop`. Stopping terminates Win
 it preserves the private home but cannot save an unsaved design. Changes to Wine
 DPI, the add-in startup setting, or the container image need a fresh session.
 
+## Restart the full Wine session
+
+At the current stage, Fusion occasionally needs a **full Wine restart** to
+recover from interface freezes or window contents that do not resize with the
+frame. Closing and reopening Fusion alone can leave Wine and its background
+services running with the same session state.
+
+Save your designs and close Fusion first. Let any installer, updater, or library
+download finish before stopping the container. From the checkout, run:
+
+```sh
+./capsule stop
+./capsule launch --webview-wine --ui-scale 2 --new-design-bridge
+```
+
+`stop` terminates the entire contained Wine session and removes the container.
+The next launch recreates it using the existing image and persistent private
+home/prefix and Projects directory. It does not reinstall Fusion or erase saved
+projects. **Unsaved work is lost if the container is stopped before saving.**
+Use your usual launch options if they differ from the tested 200% example above.
+
+The December 10 resize/maximize issue cleared after this recovery. Stale
+window/DPI state is a hypothesis, not a confirmed root cause. Occasional restarts
+remain a known limitation; this procedure does not establish that the
+intermittent fault is fixed. If the problem returns, retain private logs and
+record the triggering action before changing graphics settings.
+
 ## Installation is incomplete
 
 The Windows downloader can return before `streamer.exe` and its children finish.
@@ -20,6 +47,33 @@ install command; the completion marker is written only after setup succeeds.
 Use `./capsule shell` to inspect the log paths reported by `status`. Autodesk
 describes its [streaming installation logs](https://help.autodesk.com/view/fusion360/ENU/?caas=caas%2Fsfdcarticles%2Fsfdcarticles%2FUsing-installation-log-files-to-resolve-installation-or-update-problems-in-Fusion-360.html).
 Keep raw logs private and redact account details, paths, and URLs before sharing.
+
+## Update fails while refreshing shortcuts
+
+The locally observed update failure was `GetKnownFolderPath` returning
+`0x80070003` during `CREATE_LAUNCH_ITEMS`, after the payload download. Wine had
+not created Quick Launch, User Pinned/TaskBar, and ImplicitAppShortcuts. Creating
+those folders through Windows resolved that failure; it was not a network or
+disk-space workaround.
+
+The image recipe includes an original preflight helper that uses
+[`SHGetKnownFolderPath`](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shgetknownfolderpath)
+with `KF_FLAG_CREATE` for those
+[known folders](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid),
+then verifies flag-zero lookups. Both installation and launch run it, including
+for an existing prefix. Rebuild the image, save and close Fusion, and take a
+private snapshot before recreating the container. Launch normally with the new
+image, then retry the ordinary vendor update. Keep the session running until
+the updater finishes. No application version or streamer directory is pinned.
+
+After a Fusion update, repeat `python setup`, then `python install NAME --refresh`
+and `python check NAME` for each managed script. A changed deployment requires
+new tooling even when its Python version is unchanged. Existing script sources,
+projects, and old tooling are preserved. See [Python setup](PYTHON.md).
+
+For library caching after an update, use [the material procedure](MATERIALS.md).
+The known-folder repair addresses this specific shortcut failure; diagnose a
+different updater failure from its private log before retrying.
 
 ## Chrome says “No Apps Available” or does not return to Fusion
 
@@ -87,7 +141,7 @@ The tested configuration uses:
 
 ```sh
 ./capsule stop
-./capsule launch --webview-wine --ui-scale 1.75 --new-design-bridge
+./capsule launch --webview-wine --ui-scale 2 --new-design-bridge
 ```
 
 `--webview-wine` sets `QSG_RHI_BACKEND=opengl`, `QT_OPENGL=desktop`,
@@ -111,7 +165,7 @@ Save and close Fusion, stop its container, then launch with your desired scale:
 
 ```sh
 ./capsule stop
-./capsule launch --webview-wine --ui-scale 1.75
+./capsule launch --webview-wine --ui-scale 2
 ```
 
 The range is 0.5–4.0. Native Wine `LogPixels` is set to the nearest integer
@@ -133,7 +187,7 @@ it. Use the replacement chooser:
 
 ```sh
 ./capsule stop
-./capsule launch --webview-wine --ui-scale 1.75 --new-design-bridge
+./capsule launch --webview-wine --ui-scale 2 --new-design-bridge
 ```
 
 The add-in cancels `NewDocumentCommand`, displays a local Part/Assembly/Hybrid
