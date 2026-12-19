@@ -84,9 +84,14 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(private.stat().st_mode & 0o777, 0o600)
         self.assertNotIn("official downloader", staged)
 
+    @staticmethod
+    def container(running, identifier="a" * 64, managed=True):
+        return {"Name": launcher.NAME, "Id": identifier, "State": {"Running": running},
+                "Config": {"Labels": {"io.cad-capsule.managed": "true"} if managed else {}}}
+
     def test_up_shares_display_gpu_and_private_state_without_host_bus_or_home(self):
         root = launcher.prepare_state()
-        with patch.object(launcher, "inspect", return_value=None), patch.object(launcher, "xauthority", return_value=root / "display.cookie"), patch.object(launcher, "engine") as engine, patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+        with patch.object(launcher, "inspect", side_effect=[None, self.container(True)]), patch.object(launcher, "xauthority", return_value=root / "display.cookie"), patch.object(launcher, "engine") as engine, patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
             launcher.up()
         command = list(map(str, engine.call_args.args))
         self.assertIn("--device=nvidia.com/gpu=all", command)
@@ -100,6 +105,59 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(Path(runtime_mount.split(":")[0]).is_relative_to(root / "runtime"))
         self.assertFalse(any("uid=" in item and item.startswith("--tmpfs") for item in command))
 
+    def test_transient_inspect_failure_recovers_stopped_container_before_creation(self):
+        old, new = self.container(False), self.container(True, identifier="b" * 64)
+        results = [subprocess.CompletedProcess([], 125), subprocess.CompletedProcess([], 0),
+                   subprocess.CompletedProcess([], 0, stdout=json.dumps([old])),
+                   subprocess.CompletedProcess([], 0, stdout=json.dumps([new])),
+                   subprocess.CompletedProcess([], 0)]
+        with patch.object(launcher.subprocess, "run", side_effect=results) as podman, patch.object(launcher.time, "sleep"), patch.object(launcher, "xauthority", return_value=self.root / "cookie"), patch.object(launcher, "engine") as engine:
+            launcher.up()
+        self.assertEqual(podman.call_args_list[1].args[0],
+                         ["podman", "container", "exists", "--external", launcher.NAME])
+        self.assertEqual(engine.call_args_list[0].args, ("rm", old["Id"]))
+        self.assertEqual(engine.call_args_list[1].args[0], "run")
+        self.assertEqual(podman.call_args.args[0][:3], ["podman", "exec", new["Id"]])
+
+    def test_storage_error_is_not_treated_as_absent(self):
+        with patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 125)), patch.object(launcher.time, "sleep"), patch.object(launcher, "engine") as engine:
+            with self.assertRaisesRegex(ValueError, "Podman could not inspect"):
+                launcher.up()
+        engine.assert_not_called()
+
+    def test_late_name_collision_retries_and_preserves_persistent_projects(self):
+        root = launcher.prepare_state()
+        project = root / "projects" / "original-fixture.txt"
+        project.write_text("saved data")
+        stale_runtime = launcher.runtime_directory(root)
+        old = dict(self.container(False), Mounts=[{"Destination": "/run/user/1000", "Source": str(stale_runtime)}])
+        new = self.container(True, identifier="b" * 64)
+        error = subprocess.CalledProcessError(125, ["podman", "run"],
+            stderr=f'Error: creating container storage: the container name "{launcher.NAME}" is already in use')
+        results = [subprocess.CompletedProcess([], 125), subprocess.CompletedProcess([], 1),
+                   subprocess.CompletedProcess([], 0, stdout=json.dumps([old])),
+                   subprocess.CompletedProcess([], 0, stdout=json.dumps([new])),
+                   subprocess.CompletedProcess([], 0)]
+        with patch.object(launcher.subprocess, "run", side_effect=results), patch.object(launcher, "xauthority", return_value=root / "display.cookie"), patch.object(launcher, "engine", side_effect=[error, None, None]) as engine:
+            launcher.up()
+        self.assertEqual([call.args[0] for call in engine.call_args_list], ["run", "rm", "run"])
+        self.assertEqual(engine.call_args_list[1].args, ("rm", old["Id"]))
+        self.assertEqual(project.read_text(), "saved data")
+        self.assertFalse(stale_runtime.exists())
+        self.assertEqual(len(list((root / "runtime").iterdir())), 1)
+
+    def test_unrelated_name_collision_does_not_remove_the_other_container(self):
+        error = subprocess.CalledProcessError(125, ["podman", "run"],
+            stderr=f'the container name "{launcher.NAME}" is already in use')
+        foreign = self.container(False, managed=False)
+        results = [subprocess.CompletedProcess([], 125), subprocess.CompletedProcess([], 1),
+                   subprocess.CompletedProcess([], 0, stdout=json.dumps([foreign]))]
+        with patch.object(launcher.subprocess, "run", side_effect=results), patch.object(launcher, "xauthority", return_value=self.root / "cookie"), patch.object(launcher, "engine", side_effect=error) as engine:
+            with self.assertRaisesRegex(ValueError, "belongs to another project"):
+                launcher.up()
+        engine.assert_called_once()
+        self.assertEqual(engine.call_args.args[0], "run")
+
     def test_runtime_directories_are_unique_and_private(self):
         root = launcher.prepare_state()
         first = launcher.runtime_directory(root)
@@ -112,17 +170,17 @@ class LauncherTests(unittest.TestCase):
         own = launcher.runtime_directory(root)
         unrelated = self.root / "unrelated"
         unrelated.mkdir()
-        current = {"State": {"Running": False}, "Mounts": [
+        current = dict(self.container(False), Mounts=[
             {"Destination": "/run/user/1000", "Source": str(own)},
             {"Destination": "/projects", "Source": str(unrelated)},
-        ]}
+        ])
         with patch.object(launcher, "inspect", return_value=current), patch.object(launcher, "engine"), patch("builtins.print"):
             launcher.stop()
         self.assertFalse(own.exists())
         self.assertTrue(unrelated.exists())
 
     def test_does_not_remove_an_unrelated_container_with_the_same_name(self):
-        result = subprocess.CompletedProcess([], 0, stdout=json.dumps([{"State": {"Running": False}, "Config": {"Labels": {}}}]))
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps([self.container(False, managed=False)]))
         with patch.object(launcher.subprocess, "run", return_value=result), patch.object(launcher, "engine") as engine:
             with self.assertRaises(ValueError):
                 launcher.stop()

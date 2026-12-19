@@ -39,11 +39,31 @@ def engine(*arguments, **kwargs):
 
 
 def inspect():
-    result = subprocess.run(["podman", "inspect", NAME], capture_output=True, text=True)
-    if result.returncode:
-        return None
-    current = json.loads(result.stdout)[0]
-    if current.get("Config", {}).get("Labels", {}).get("io.cad-capsule.managed") != "true":
+    """Return the verified container, or None only when Podman confirms absence."""
+    for attempt in range(2):
+        result = subprocess.run(["podman", "container", "inspect", NAME], capture_output=True, text=True)
+        if result.returncode == 0:
+            break
+        # A failed inspect can mean a storage error. Include storage-only
+        # containers because they can also reserve a name.
+        exists = subprocess.run(["podman", "container", "exists", "--external", NAME], capture_output=True)
+        if exists.returncode == 1:
+            return None
+        if attempt == 0:
+            time.sleep(0.2)
+    else:
+        raise ValueError(f"Podman could not inspect {NAME}. Check `podman container inspect {NAME}` locally.")
+    try:
+        current, = json.loads(result.stdout)
+        labels = current["Config"].get("Labels") or {}
+        managed = labels.get("io.cad-capsule.managed") == "true"
+        container_id = current["Id"]
+        running = current["State"]["Running"]
+        if not re.fullmatch(r"[a-f0-9]{64}", container_id) or not isinstance(running, bool):
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ValueError("Podman returned invalid container metadata.") from None
+    if current.get("Name") != NAME or not managed:
         raise ValueError("The chosen container name belongs to another project; choose CAPSULE_CONTAINER.")
     return current
 
@@ -286,14 +306,8 @@ def host_callback(value):
         record.write_text(json.dumps(status) + "\n")
 
 
-def up():
-    current = inspect()
-    if current and current["State"]["Running"]:
-        ensure_host_browser(current)
-        return
-    if current:
-        engine("rm", NAME)
-        cleanup_runtime(current)
+def create_session():
+    """Start the container; return False only for a name collision before creation."""
     display = os.environ.get("DISPLAY", "")
     if not re.fullmatch(r":\d+(?:\.\d+)?", display):
         raise ValueError("A local X11/XWayland DISPLAY is required.")
@@ -315,11 +329,40 @@ def up():
         args.extend(["--device=nvidia.com/gpu=all"])
     else:
         raise ValueError("This initial launcher supports NVIDIA CDI; other GPU wiring is not implemented.")
-    engine(*args, IMAGE)
+    try:
+        engine(*args, IMAGE, stderr=subprocess.PIPE, text=True)
+    except subprocess.CalledProcessError as error:
+        if error.stderr and f'the container name "{NAME}" is already in use' in error.stderr:
+            # Podman failed to reserve the name; nothing mounted this directory.
+            runtime.rmdir()
+            return False
+        if error.stderr:
+            print(error.stderr, end="", file=sys.stderr)
+        raise
+    return True
+
+
+def up():
+    """Reuse the managed session or recreate it, reconciling one name collision."""
+    for _ in range(2):
+        current = inspect()
+        if current and current["State"]["Running"]:
+            break
+        if current:
+            # Remove the verified instance by ID, never a replacement using its name.
+            engine("rm", current["Id"])
+            cleanup_runtime(current)
+        if create_session():
+            current = inspect()
+            if current is None:
+                raise ValueError("Podman started a container but it is no longer present.")
+            break
+    else:
+        raise ValueError(f"Podman still reports that the container name {NAME} is in use. Check its state locally.")
     for _ in range(50):
-        ready = subprocess.run(["podman", "exec", NAME, "test", "-f", "/run/user/1000/ready"], capture_output=True)
+        ready = subprocess.run(["podman", "exec", current["Id"], "test", "-f", "/run/user/1000/ready"], capture_output=True)
         if ready.returncode == 0:
-            ensure_host_browser(inspect())
+            ensure_host_browser(current)
             return
         time.sleep(0.2)
     raise ValueError("Container session did not become ready; inspect podman logs locally.")
@@ -339,8 +382,8 @@ def stop():
     current = inspect()
     if current:
         if current["State"]["Running"]:
-            engine("stop", "--time=30", NAME)
-        engine("rm", NAME)
+            engine("stop", "--time=30", current["Id"])
+        engine("rm", current["Id"])
         cleanup_runtime(current)
     print("Container removed; persistent state retained.")
 

@@ -213,6 +213,13 @@ and [design intent example](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-A
 
 ## Startup fails or no launcher is found
 
+If Podman reports that the container name is already in use, the launcher
+checks it again before retrying startup. It can recreate a stopped Cad Capsule
+container while keeping the Wine profile and projects. If the name belongs to
+another container or Podman cannot inspect it, startup stops without forcing
+removal. Check `podman container inspect cad-capsule` in your desktop terminal
+using the same Podman installation as the launcher.
+
 Complete the official installation first and inspect `./capsule status`. Launch
 through its installer-created shortcut or a complete `FusionLauncher.exe`
 deployment. Multiple fallback deployments require an explicit `--launcher` path
