@@ -69,21 +69,62 @@ class LauncherTests(unittest.TestCase):
     def test_launch_only_runs_overlay_helper_for_opted_in_profile(self):
         marker = launcher.state_root() / "home/.local/state/cad-capsule/fusion-window-overlays"
         with patch.object(launcher, "up"), patch.object(launcher, "engine"), \
-                patch.object(launcher, "overlay_helper") as helper:
+                patch.object(launcher, "session_helper") as helper:
             launcher.execute("capsule-runtime", "launch")
             marker.parent.mkdir(parents=True)
             marker.touch()
             launcher.execute("capsule-runtime", "status")
             helper.assert_not_called()
             launcher.execute("capsule-runtime", "launch")
-            helper.assert_called_once_with("watch")
+            helper.assert_called_once_with("overlays", "watch")
+
+    def test_cleanup_enable_attaches_to_existing_session_without_launching_fusion(self):
+        with patch.object(launcher, "up"), patch.object(launcher, "engine") as engine, \
+                patch.object(launcher.shutil, "which", return_value="/fixture/podman"), \
+                patch.object(sys, "argv", ["capsule", "wine-cleanup", "enable"]):
+            self.assertEqual(launcher.main(), 0)
+        script, = (launcher.state_root() / "installers").glob("*.py")
+        self.assertEqual(script.read_bytes(), (ROOT / "container/wine_cleanup.py").read_bytes())
+        path = "/installers/" + script.name
+        self.assertEqual([c.args for c in engine.call_args_list], [
+            ("exec", launcher.NAME, "python3", "-I", path, "enable"),
+            ("exec", "--detach", launcher.NAME, "python3", "-I", path, "watch")])
+        with patch.object(launcher, "up"), patch.object(launcher, "session_helper") as helper:
+            launcher.wine_cleanup("disable")
+            helper.assert_called_once_with("cleanup", "disable")
+
+    def test_cleanup_status_does_not_start_a_stopped_container(self):
+        with patch.object(launcher, "inspect", return_value=None), patch.object(launcher, "up") as up, \
+                patch.object(launcher, "engine") as engine, patch("builtins.print") as output:
+            launcher.wine_cleanup("status")
+            output.assert_called_once_with("Wine cleanup disabled. Container stopped.")
+            up.assert_not_called()
+            engine.assert_not_called()
+
+    def test_cleanup_launch_gate_preserves_arguments_and_allows_callback(self):
+        marker = launcher.prepare_state() / "home/.local/state/cad-capsule/wine-cleanup"
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+        guard = ("flock", "--shared", "--close", "/run/user/1000/wine-activity.lock")
+        with patch.object(launcher, "up"), patch.object(launcher, "engine") as engine, \
+                patch.object(launcher, "session_helper") as helper, \
+                patch.object(launcher, "inspect", return_value=self.container(True)):
+            launcher.execute("capsule-runtime", "launch", "--ui-scale", "2")
+            helper.assert_called_once_with("cleanup", "watch")
+            engine.assert_called_with("exec", launcher.NAME, *guard, "capsule-runtime", "launch", "--ui-scale", "2")
+            launcher.execute("capsule-runtime", "install", "/installers/test.exe")
+            engine.assert_called_with("exec", launcher.NAME, *guard, "capsule-runtime", "install", "/installers/test.exe")
+            uri = "adskidmgr:/login?code=EXAMPLE&state=a%26b%3D1;$(example)"
+            launcher.host_callback(uri)
+            engine.assert_called_with("exec", launcher.NAME, *guard, "capsule-runtime", "callback", uri, capture_output=True)
+            helper.assert_called_once()
 
     def test_changed_staged_overlay_helper_is_never_run(self):
         with patch.object(launcher, "engine") as engine:
             name = launcher.stage_input(ROOT / "container/window_overlays.py", ".py")
             (launcher.state_root() / "installers" / Path(name).name).write_text("changed")
             with self.assertRaisesRegex(ValueError, "differs"):
-                launcher.overlay_helper("watch")
+                launcher.session_helper("overlays", "watch")
             engine.assert_not_called()
 
     def test_staging_rejects_dangling_link_before_writing_helper(self):
@@ -93,7 +134,7 @@ class LauncherTests(unittest.TestCase):
         target = self.root / "unrelated"
         destination.symlink_to(target)
         with patch.object(launcher, "engine") as engine, self.assertRaisesRegex(ValueError, "regular file"):
-            launcher.overlay_helper("watch")
+            launcher.session_helper("overlays", "watch")
         engine.assert_not_called()
         self.assertTrue(destination.is_symlink())
         self.assertFalse(target.exists())

@@ -8,10 +8,11 @@ DPI, the add-in startup setting, or the container image need a fresh session.
 
 ## Restart the full Wine session
 
-At the current stage, Fusion occasionally needs a **full Wine restart** to
-recover from interface freezes or window contents that do not resize with the
-frame. Closing and reopening Fusion alone can leave Wine and its background
-services running with the same session state.
+Fusion occasionally needs a **full Wine restart** to recover from a blank
+canvas, interface freezes or window contents that do not resize with the
+frame. Without [automatic cleanup](#automatic-wine-cleanup), closing and
+reopening Fusion can leave Wine and its background services running with the
+same session state.
 
 Save your designs and close Fusion first. Let any installer, updater, or library
 download finish before stopping the container. From the checkout, run:
@@ -32,6 +33,44 @@ window/DPI state is a hypothesis, not a confirmed root cause. Occasional restart
 remain a known limitation; this procedure does not establish that the
 intermittent fault is fixed. If the problem returns, retain private logs and
 record the triggering action before changing graphics settings.
+
+## Automatic Wine cleanup
+
+Run `./capsule wine-cleanup enable` to monitor the current session and
+subsequent launches from this profile. The helper runs inside the container.
+The launcher stages it through the read-only installer mount. The tested
+image already includes Python and `flock`, so no image rebuild is needed.
+It recognizes the actual Fusion executable in the private Wine prefix and
+tracks the server by process ID and start time. It ignores a launcher exit,
+a minimized window and closing the last document. Fusion process termination,
+including a crash, starts the check. This policy cannot save unsaved work.
+
+`./capsule wine-cleanup status` reports the current state without starting
+a stopped container.
+
+| State | Meaning |
+| --- | --- |
+| `waiting-for-fusion` | The helper has not seen Fusion on this Wine server. |
+| `fusion-running` | At least one Fusion process is still open. |
+| `waiting-for-other-clients` | Another Wine client, installer or unrecognized process is still active. |
+| `waiting-for-command` | A capsule command such as an install, shell or script operation holds the shared lock. |
+| `waiting-for-idle` | The helper is waiting for ten seconds with a stable set of background services. |
+| `cleaned` | Wine shutdown completed. The helper remains available for the next launch. |
+| `cleanup-failed` | The shutdown or wait command failed or timed out. Check for other work before a full restart. |
+
+The helper checks again under an exclusive lock before running
+`wineserver -k` and `wineserver -w` for this prefix. It permits only known
+Wine system services, the desktop shell, the deployed ADP client service and
+the resident Edge update core with stable CPU counters. Unknown Wine clients
+delay shutdown. A launch during the grace period resets the timer. Use the
+capsule CLI for other Wine work so commands share the same lock. Direct
+`podman exec` commands bypass this lock. The automatic policy leaves the
+container running. A full container restart remains a separate recovery step.
+
+Use `./capsule wine-cleanup disable` to stop monitoring. This leaves Fusion
+and the private prefix intact. If cleanup remains blocked, allow any pending
+installer or update to finish before following the
+[full restart procedure](#restart-the-full-wine-session).
 
 ## Installation is incomplete
 

@@ -2,9 +2,9 @@
 
 [Setup](../README.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
-These are local observations from November 28–29 and December 7–10, 2026, plus
-the scope of the public automated checks. They establish compatibility on one
-PC, not general Fusion support under Wine. Private installers, payloads, logs,
+These local observations from November and December 2026 cover one PC
+and the scope of the public automated checks. Other Wine installations
+may behave differently. Private installers, payloads, logs,
 screenshots, account data, and test designs are not published.
 
 ## Tested environment
@@ -167,14 +167,31 @@ removing the extra X11 visual outline made the native text sharper and
 readable. A disposable X11 fixture checked transfer of successive outlines
 to the input region and restoration of the latest one on disable. No alternate
 measurement display or design edits were involved. The live checks used an
-existing Wine session. A fresh launch with the combined policy, long sessions,
-other display scales and later Fusion builds remain unverified.
+existing Wine session. Long sessions, other display scales and later Fusion
+builds remain unverified.
 
 The overlay consolidation passed 120 source tests. Disposable X11 windows
 also confirmed that a shorter label releases the previous mouse region.
 After toggling the policy off and on, one watcher was active and its staged
 source matched the checkout. The check did not launch Fusion or rebuild the
 image.
+
+## Blank canvas recovery and automatic Wine cleanup
+
+After a later launch the Browser and menus worked but the 3D canvas was
+blank. Fusion had closed normally while its Wine session had been running
+for about 40 hours. A full container restart using the same image and
+private profile restored the model with the window fixes enabled and Wine
+at 200%. Fusion reported DirectX 11 hardware initialization on the RTX 4090.
+The user confirmed the model was visible. The cause remains unresolved.
+
+The [optional cleanup monitor](TROUBLESHOOTING.md#automatic-wine-cleanup)
+detected a running Fusion process in the private prefix. A separate test
+simulated the transition from Fusion running to idle and stopped a real
+Wine server in a disposable prefix. The original server stayed running.
+The open project was left untouched, so automatic shutdown after a real
+Fusion exit and the subsequent relaunch remain unverified. This test also
+does not establish that restarting Wine alone prevents the blank canvas.
 
 ## Public automated checks
 
@@ -184,7 +201,7 @@ and publishes no image or runtime-state artifacts. It checks:
 - Unit tests for installation state, launcher selection, scoped DLL overrides,
   DPI configuration, add-in lifecycle, browser relay, desktop registration,
   callback argument preservation, window health policy, overlay matching and
-  restoration, and publication rules.
+  restoration, cleanup timing and process isolation, and publication rules.
 - The exact Git index against a reviewed text-source allowlist and common secret
   shapes, plus shell syntax.
 - Building the free-dependency image and starting its persistent session/private

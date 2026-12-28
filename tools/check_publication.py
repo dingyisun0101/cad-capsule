@@ -17,6 +17,7 @@ ALLOWED = frozenset({
     "container/new_design_bridge.py", "tests/test_new_design_bridge.py",
     "container/window_health.py", "tests/test_window_health.py",
     "container/window_overlays.py", "tests/test_window_overlays.py",
+    "container/wine_cleanup.py", "tests/test_wine_cleanup.py",
     "container/scripting.py", "tests/test_scripting.py", "docs/PYTHON.md",
     "container/materials.py", "container/shell_folders.c", "tests/test_materials.py", "docs/MATERIALS.md",
 })

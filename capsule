@@ -305,7 +305,7 @@ def host_callback(value):
             raise ValueError("Start Fusion in its container, then retry sign-in from Fusion.")
         # Keep the complete callback as one argument and suppress vendor output,
         # which can contain authentication data. Never start a stopped container.
-        engine("exec", NAME, "capsule-runtime", "callback", value, capture_output=True)
+        engine("exec", NAME, *wine_guard(), "capsule-runtime", "callback", value, capture_output=True)
         status["state"] = "forwarded-to-wine"
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         status["error_type"] = type(error).__name__
@@ -379,15 +379,47 @@ def up():
     raise ValueError("Container session did not become ready; inspect podman logs locally.")
 
 
-def overlay_helper(mode):
-    """Use the existing read-only staging mount, including on retained images."""
-    source = ROOT / "container/window_overlays.py"
+def session_helper(name, mode):
+    """Stage trusted session helpers on the existing read-only mount."""
+    source = ROOT / "container" / {"overlays": "window_overlays.py", "cleanup": "wine_cleanup.py"}[name]
     script = stage_input(source, ".py")
     staged = state_root() / "installers" / Path(script).name
     if staged.is_symlink() or staged.read_bytes() != source.read_bytes():
-        raise ValueError("The staged window helper differs from the project source.")
+        raise ValueError("The staged session helper differs from the project source.")
     flags = ["--detach"] if mode == "watch" else []
-    engine("exec", *flags, NAME, "python3", "-I", script, mode, stdout=subprocess.DEVNULL)
+    output = None if mode == "status" else subprocess.DEVNULL
+    engine("exec", *flags, NAME, "python3", "-I", script, mode, stdout=output)
+
+
+def cleanup_enabled():
+    return (state_root() / "home/.local/state/cad-capsule/wine-cleanup").is_file()
+
+
+def wine_guard():
+    """Protect running commands while allowing concurrent sign-in and launch.
+
+    Only flock holds the lock. Long-lived Wine services must not inherit it.
+    """
+    if cleanup_enabled():
+        return ("flock", "--shared", "--close", "/run/user/1000/wine-activity.lock")
+    return ()
+
+
+def wine_cleanup(mode):
+    """Configure the private watcher or report its status without starting Wine."""
+    if mode == "status":
+        current = inspect()
+        if not current or not current["State"]["Running"]:
+            policy = "enabled" if cleanup_enabled() else "disabled"
+            print(f"Wine cleanup {policy}. Container stopped.")
+            return
+    else:
+        up()
+    session_helper("cleanup", mode)
+    if mode == "enable":
+        session_helper("cleanup", "watch")
+    if mode != "status":
+        print(f"Wine cleanup {mode}d.")
 
 
 def execute(*arguments, interactive=False, detached=False):
@@ -395,13 +427,15 @@ def execute(*arguments, interactive=False, detached=False):
     if arguments[:2] == ("capsule-runtime", "launch"):
         marker = state_root() / "home/.local/state/cad-capsule/fusion-window-overlays"
         if marker.is_file():
-            overlay_helper("watch")
+            session_helper("overlays", "watch")
+        if cleanup_enabled():
+            session_helper("cleanup", "watch")
     flags = ["exec"]
     if interactive:
         flags.append("-it")
     if detached:
         flags.append("--detach")
-    engine(*flags, NAME, *arguments)
+    engine(*flags, NAME, *wine_guard(), *arguments)
 
 
 def stop():
@@ -456,6 +490,8 @@ def main():
     commands.add_parser("window-health").add_argument("mode", choices=("suppress", "restore"))
     commands.add_parser("window-overlays", help="Control Fusion dialog, Browser and readout fixes.").add_argument(
         "mode", choices=("enable", "disable"))
+    commands.add_parser("wine-cleanup", help="End idle Wine sessions after Fusion closes.").add_argument(
+        "mode", choices=("enable", "disable", "status"))
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
     commands.add_parser("callback").add_argument("url")
     scripting = commands.add_parser("python", help="Set up Fusion Python scripts: setup, new, install, check.")
@@ -481,10 +517,12 @@ def main():
             execute("capsule-runtime", "window-health", args.mode)
         elif args.command == "window-overlays":
             up()
-            overlay_helper(args.mode)
+            session_helper("overlays", args.mode)
             if args.mode == "enable":
-                overlay_helper("watch")
+                session_helper("overlays", "watch")
             print(f"Fusion window overlay workaround {args.mode}d.")
+        elif args.command == "wine-cleanup":
+            wine_cleanup(args.mode)
         elif args.command == "host-browser":
             configure_host_browser(args.mode == "enable")
         elif args.command == "callback":

@@ -10,12 +10,11 @@ The native design-type selector still hangs under the tested Wine setup. These
 results come from one NVIDIA PC; see [validation and limits](docs/VALIDATION.md)
 for the environment and the difference between automated and interactive checks.
 
-**Current limitation: occasional full Wine restarts are still needed.** If the
-interface freezes or the contents stop following the window size, save and close
-Fusion, then stop its container before launching again. Closing and reopening
-Fusion alone can leave the existing Wine session running. See the
-[restart procedure](docs/TROUBLESHOOTING.md#restart-the-full-wine-session).
-This is a recovery workaround; the underlying intermittent fault is unresolved.
+**Occasional Wine restarts are still needed.** If the canvas goes blank or
+stops resizing, save and close Fusion. [Automatic cleanup](#automatic-wine-cleanup)
+can end the idle Wine session after each exit. If it is disabled or the problem
+persists, follow the [full restart procedure](docs/TROUBLESHOOTING.md#restart-the-full-wine-session).
+The underlying intermittent fault remains unresolved.
 
 Autodesk software and installers are obtained by the user at runtime. No Autodesk
 binaries, account data, designs, or initialized images are published here. Read
@@ -137,6 +136,28 @@ deployment folders. If several fallback versions exist, use
 Keep the vendor launcher as the target; directly running `Fusion360.exe` failed
 in the local test.
 
+## Automatic Wine cleanup
+
+This policy defaults to off. Enable it once for the private profile, even
+while Fusion is open.
+
+```sh
+./capsule wine-cleanup enable
+./capsule wine-cleanup status
+```
+
+After the last Fusion process exits, the helper waits for at least ten quiet
+seconds before ending the private Wine server and its remaining background
+services. The next launch starts Wine again. Closing a design tab leaves
+Fusion running. A quick relaunch cancels pending cleanup. To check the last
+shutdown, run `./capsule wine-cleanup status` again after closing Fusion.
+
+The Podman container, desktop helpers, installed software, sign-in data and
+projects stay in place. Run `./capsule wine-cleanup disable` to turn off
+the monitor. See
+[cleanup behavior and limits](docs/TROUBLESHOOTING.md#automatic-wine-cleanup)
+for blocked cleanup and manual recovery.
+
 ## Browser sign-in
 
 The initial browser is Linux Firefox inside the container. The host Chrome mode
@@ -238,7 +259,7 @@ State defaults to `~/.local/share/cad-capsule/`, outside the checkout:
 | Directory | Contents |
 | --- | --- |
 | `home/` | Wine prefix, installed application, browser profile, caches, account state |
-| `installers/` | Privately staged Windows installer, optional DXVK archive and optional window helper source |
+| `installers/` | Privately staged Windows installer, optional DXVK archive and optional session helper sources |
 | `projects/` | Files shared read-write at `/projects` in the container |
 | `snapshots/` | Offline copies of `home/` with image identity |
 | `runtime/` | Private session directories, removed when their container is stopped |

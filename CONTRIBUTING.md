@@ -22,6 +22,7 @@ license/authentication bypasses. Read [publication boundaries](docs/LEGAL.md).
 | `container/new_design_bridge.py` | Original Fusion add-in template with a local HTML chooser |
 | `container/window_health.py` | Optional prefix/process-scoped X11 ping policy |
 | `container/window_overlays.py` | Optional Fusion dialog, Browser and native measurement fixes, staged at launch |
+| `container/wine_cleanup.py` | Optional private Wine shutdown after the last Fusion process exits |
 | `container/scripting.py` | Fusion interpreter selection, private package tooling, script scaffolds and dependency locks |
 | `container/shell_folders.c` | Original Windows known-folder preflight, compiled during image build |
 | `container/materials.py` | Private material-cache CLI and temporary main-thread Fusion download add-in |
@@ -97,6 +98,10 @@ Keep these tested constraints explicit during refactoring:
   native measurement text and restore input and opacity when disabling the
   helper. The launcher stages this script on the read-only installer mount so
   existing images can use it without a rebuild.
+- Arm Wine cleanup only after observing the installed Fusion process in this
+  prefix. Preserve the grace period, server identity check, command lock and
+  final process scan. Unknown clients must delay shutdown. The installer
+  or launcher returning alone must never trigger cleanup.
 - Discover the running Fusion deployment and verify its Windows Python ABI.
   Keep package tooling out of the vendor tree, replay dependency hashes, and
   preserve old script dependencies on a failed installation. Script-local
