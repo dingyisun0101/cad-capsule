@@ -98,8 +98,10 @@ Keep these tested constraints explicit during refactoring:
 - Keep overlay handling independent of the health policy. Verify the Fusion
   process, prefix, window role and owner before changing X11 regions. Preserve
   native measurement text and restore input and opacity when disabling the
-  helper. The launcher stages this script on the read-only installer mount so
-  existing images can use it without a rebuild.
+  helper. Cover both managed and unmanaged trays. Only reset a Browser
+  surface after repeated empty header checks and a matching native Qt
+  tool window and owner. The launcher stages this script on the read-only
+  installer mount so existing images can use it without a rebuild.
 - Arm Wine cleanup only after observing the installed Fusion process in this
   prefix. Preserve the grace period, server identity check, command lock and
   final process scan. Unknown clients must delay shutdown. The installer

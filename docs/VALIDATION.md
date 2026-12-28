@@ -176,6 +176,24 @@ After toggling the policy off and on, one watcher was active and its staged
 source matched the checkout. The check did not launch Fusion or rebuild the
 image.
 
+### Later Browser and readout recovery
+
+The earlier measurement improvement did not persist across all launches.
+Wine also exposed the native tray as an unmanaged dialog outside the
+desktop's client list. The helper now recognizes both forms. A disposable
+off-screen X11 window verified that the unmanaged tray kept its glyph input
+region, passed clicks through while hidden and recovered its original shape
+when released. The user confirmed sharp, readable native measurements at
+200% with the new helper enabled.
+
+The upper-left Browser tree also appeared with empty row outlines. Its
+header and row samples were transparent, even after a redraw and a temporary
+resize. Recreating only its Qt layered surface restored painted pixels.
+The user confirmed labels and icons remained visible after switching apps.
+The staged Windows matcher recognized that live tree with the reset suppressed
+and rejected a different owner. Unit tests cover the repeated blank-header
+trigger. Automatic recovery during a future recurrence remains unverified.
+
 ## Blank canvas recovery and automatic Wine cleanup
 
 After a later launch the Browser and menus worked but the 3D canvas was

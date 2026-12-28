@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from container.window_overlays import Overlays, VEIL, classify, message_tray, should_hide
+from container.window_overlays import (Overlays, VEIL, browser_tree, classify, message_tray,
+                                       reset_layer, should_hide)
 
 
 class OverlayTests(unittest.TestCase):
@@ -37,7 +38,8 @@ class OverlayTests(unittest.TestCase):
     def setUp(self):
         # Xlib is an image dependency. Simulate the protocol for host tests.
         o = self.overlays = Overlays.__new__(Overlays)
-        o.X = SimpleNamespace(Unsorted=0, NONE=0, IsViewable=2)
+        o.X = SimpleNamespace(Unsorted=0, NONE=0, IsViewable=2, ZPixmap=2)
+        o.repair, o.tree_key, o.tree_check, o.empty_samples = Mock(), None, 0, 0
         o.shape = SimpleNamespace(SO=SimpleNamespace(Set=0), SK=SimpleNamespace(Bounding=0, Input=2))
         o.error, o.cardinal = OSError, 6
         o.saved, o.outlines, o.last_focus = {}, {}, {}
@@ -78,6 +80,53 @@ class OverlayTests(unittest.TestCase):
         w.shape_mask.side_effect = lambda *args: setattr(w, 'inputs', full)
         return w
 
+    def test_tree_requires_left_docked_geometry_and_transparency(self):
+        for x in (8, 808):
+            self.assertTrue(browser_tree('Fusion360', 32, (x, 316, 600, 1718), self.parent))
+        for name, depth, rect in (('Other', 32, self.panel.rect), ('Fusion360', 24, self.panel.rect),
+                                  ('Fusion360', 32, (8, 2034, 600, 50)),
+                                  ('Fusion360', 32, (2800, 316, 600, 1718))):
+            self.assertFalse(browser_tree(name, depth, rect, self.parent))
+
+    def test_only_persistently_empty_focused_tree_requests_recovery(self):
+        o, w = self.overlays, self.panel
+        self.root_props[6].append(w.id)
+        w.get_attributes.return_value.override_redirect = False
+        w.inputs = [SimpleNamespace(x=0, y=i * 50, width=600, height=50) for i in range(4)]
+        w.get_image.return_value.data = bytes(4096)
+        with patch('container.window_overlays.time.monotonic') as now:
+            for i in range(4):
+                now.return_value = i + 1
+                o.scan()  # A modal window is active.
+            w.get_image.assert_not_called()
+            self.root_props[7] = [10]
+            for t in (5, 5.3, 6, 7, 8, 9):
+                now.return_value = t
+                w.get_image.return_value.data = b'\xff' if t == 7 else bytes(4096)
+                o.scan()
+            o.repair.assert_not_called()
+            for t in (10, 11, 12, 13):
+                now.return_value = t
+                o.scan()
+            o.repair.assert_called_once_with((w.id, 42, self.main.id))
+            w.get_image.assert_called_with(12, 8, 128, 8, 2, 0xffffffff)
+            w.shape_mask.assert_not_called()
+
+    def test_native_layer_reset_is_limited_to_visible_layered_tool_and_restores_style(self):
+        user = Mock()
+        user.GetWindowLongW.return_value = 0x80
+        reset_layer(user, 5)
+        user.GetWindowLongW.return_value = 0x80080
+        user.IsWindowVisible.return_value = False
+        reset_layer(user, 5)
+        user.SetWindowLongW.assert_not_called()
+        user.IsWindowVisible.return_value = True
+        user.GetWindowLongW.side_effect = [0x80080, 0x80]
+        reset_layer(user, 5)
+        self.assertEqual([c.args for c in user.SetWindowLongW.call_args_list],
+                         [(5, -20, 0x80), (5, -20, 0x80080)])
+        user.RedrawWindow.assert_called_once()
+
     def test_native_readout_match_requires_the_actual_role_depth_and_location(self):
         role = 'Msg:QTView:(102)MessageTray'
         rect = (3612, 2036, 472, 48)
@@ -88,10 +137,19 @@ class OverlayTests(unittest.TestCase):
         self.assertFalse(message_tray(role, 32, (3600, 150, 472, 48), self.parent))
 
     def test_only_native_tray_visual_mask_is_removed_and_new_selections_replace_it(self):
+        self.check_native_tray(managed=True)
+
+    def test_unmanaged_tray_also_gets_the_visual_fix_instead_of_being_hidden(self):
+        self.check_native_tray(managed=False)
+
+    def check_native_tray(self, managed):
         w = self.window(14, (3612, 2036, 472, 48), self.main)
         w.get_wm_name.return_value = 'Msg:QTView:(102)MessageTray'
-        w.get_attributes.return_value.override_redirect = False
-        self.root_props[6].append(w.id)
+        if managed:
+            w.get_attributes.return_value.override_redirect = False
+            self.root_props[6].append(w.id)
+        else:
+            self.overlays.root.query_tree.return_value.children.append(w)
         o = self.overlays
         full = [(0, 0, 472, 48)]
         initial = [(2 * i, 4, 1, 10) for i in range(40)]
@@ -104,12 +162,23 @@ class OverlayTests(unittest.TestCase):
         w.shape_mask.side_effect = lambda op, kind, *_: regions.update({kind: full})
         o.scan()
         self.assertEqual(regions, {0: full, 2: initial})
+        if not managed:
+            self.root_props[7] = [99]
+            o.last_focus[42] = 0
+            o.scan()
+            self.assertEqual(regions, {0: initial, 2: []})
+            self.assertEqual(w.props[2], 0)
+            self.root_props[7] = [10]
+            o.scan()
+            self.assertEqual(regions, {0: full, 2: initial})
+            self.assertNotIn(2, w.props)
         regions[0] = changed
         o.scan()
         self.assertEqual(regions, {0: full, 2: changed})
         o.release()
         self.assertEqual(regions, {0: changed, 2: full})
-        w.change_property.assert_not_called()
+        if managed:
+            w.change_property.assert_not_called()
         # A short replacement label can fall below the glyph-count threshold.
         # Keep Wine's new visual bounds and remove our old mouse region.
         o.scan()

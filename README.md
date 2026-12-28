@@ -41,6 +41,8 @@ redistributing anything.
   space for the application, downloads, caches, and optional snapshots.
 
 The launcher does not install host packages or replace the host graphics driver.
+Before changing drivers, Wine, DXVK or Fusion, follow the
+[update checklist](docs/TROUBLESHOOTING.md#update-checklist).
 
 ## Build and install
 
@@ -224,18 +226,18 @@ cache locations, and verification limits.
 
 ## Gray file dialogs, floating panels and blurry measurements
 
-If a file dialog accepts keyboard input but ignores the mouse, or the Browser
-tree stays above other applications, try this optional X11 workaround. It can
-also improve the clarity of Fusion's lower-right length and area readout on
-fractionally scaled desktops. You can toggle it with Fusion open. The choice
-persists across launches.
+Try this optional X11 workaround if a dialog ignores mouse clicks, if the
+Browser tree floats over other apps or shows only empty outlines, or if
+Fusion's lower-right measurements look blurry. You can toggle it with Fusion
+open. The choice persists across launches.
 
 ```bash
 ./capsule window-overlays enable
 ./capsule window-overlays disable  # Restore normal Wine window handling
 ```
 
-See [file dialogs and panels](docs/TROUBLESHOOTING.md#gray-file-dialogs-and-floating-browser-panels)
+See [file dialogs and panels](docs/TROUBLESHOOTING.md#gray-file-dialogs-and-floating-browser-panels),
+[missing tree labels](docs/TROUBLESHOOTING.md#browser-tree-shows-only-outlines)
 and [measurement text](docs/TROUBLESHOOTING.md#blurry-edge-lengths-or-face-areas)
 for details and limitations.
 

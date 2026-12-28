@@ -6,6 +6,35 @@ Save your work and close Fusion before `./capsule stop`. Stopping terminates Win
 it preserves the private home but cannot save an unsaved design. Changes to Wine
 DPI, the add-in startup setting, or the container image need a fresh session.
 
+## Update checklist
+
+1. Change one component at a time when possible. Record the working Cad
+   Capsule commit, container image ID, driver, Wine, DXVK and Fusion versions.
+   Keep the working image until the replacement passes the checks below.
+2. Before a planned change, save and close Fusion. Let installers and
+   downloads finish. Check free space before making a
+   [private snapshot](../README.md#private-state-and-snapshots). It copies
+   the entire private home. Back up local projects separately. A snapshot
+   excludes the container image. An older Fusion build may lose access
+   to Autodesk services.
+3. After a driver update, check [NVIDIA startup](#nvidia-driver-updates)
+   with `./capsule gpu-check` in a fresh container. Confirm the expected
+   hardware and driver. After a Fusion update, run the
+   [Python setup and script checks](#update-fails-while-refreshing-shortcuts)
+   if you use scripts. Keep compatibility helpers outside Autodesk's versioned
+   installation folders.
+4. Launch with your usual shortcut. Open a known design and verify that the
+   model and Browser names appear. Switch away and back, select an edge and
+   a face, then open a file dialog and cancel it with the mouse. Check the
+   New Design chooser without saving a test document.
+5. If a check regresses, note the last changed component. Try a
+   [full session restart](#restart-the-full-wine-session) after saving.
+   If the problem persists, keep the working image and snapshot intact while
+   diagnosing it. New Wine or Qt versions can change how panels are drawn.
+
+In a private Podman installation, substitute the same launcher used by the
+desktop shortcut for `./capsule` throughout these instructions.
+
 ## Restart the full Wine session
 
 Fusion occasionally needs a **full Wine restart** to recover from a blank
@@ -332,11 +361,32 @@ surviving windows. This setting is independent of desktop health warnings.
 If a forced termination left a panel invisible, save your work and restart
 the [Wine session](#restart-the-full-wine-session).
 
+## Browser tree shows only outlines
+
+If the upper-left Browser still has row outlines but all names and icons
+are missing, enable `./capsule window-overlays enable` and keep the design
+in front for several seconds. This is separate from the
+[Data panel](#home-or-the-data-panel-is-blank-or-a-white-stripe-appears).
+
+The helper checks a small strip of the Browser header once per second.
+It stores no images or labels. After three completely transparent samples,
+the helper uses the installed Fusion Python under Wine to verify the Qt tool
+window, its foreground owner and its style. It briefly clears and restores
+the layered window style, then asks Fusion to repaint. This leaves the
+design, window position and DPI unchanged. A cooldown limits repeated
+attempts. Images without the scripting helper, different Qt window classes
+or a detached Browser can prevent detection.
+
+To reload an updated helper without closing Fusion, run
+`./capsule window-overlays disable` followed by `./capsule window-overlays enable`.
+Avoid toggling it while a modal dialog is open.
+
 ## Blurry edge lengths or face areas
 
 If the lower-right measurement text looks broken even when the camera is
 still, try `./capsule window-overlays enable`. The same helper recognizes
-Fusion's native transparent message tray. On the tested system Wine supplied
+Fusion's native transparent message tray whether Wine exposes it as a
+managed window or an unmanaged popup. On the tested system Wine supplied
 a second outline around the individual letters. The helper keeps that
 outline for mouse input and lets the tray's own transparency draw the text.
 It updates the input region when Wine supplies a new outline. Fusion retains
@@ -345,9 +395,10 @@ tray changes to a shape the helper cannot recognize, it releases the previous
 mouse region and leaves the new outline intact.
 
 Check a selected edge and a face, then clear the selection. If the tray
-develops artifacts, `./capsule window-overlays disable` rolls back all three
-window adjustments. This policy leaves Wine DPI, desktop scaling and graphics
-preferences unchanged. It cannot sharpen the entire viewport.
+develops artifacts, `./capsule window-overlays disable` stops the shared
+helper and restores the saved window regions. This policy leaves Wine DPI,
+desktop scaling and graphics preferences unchanged. It cannot sharpen the
+entire viewport.
 
 ## Repeated “Wait / Force Quit” warnings
 

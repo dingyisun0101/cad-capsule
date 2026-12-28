@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Optional XWayland fixes for Fusion tool windows and its native message tray."""
-import fcntl
 import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import sys
 import time
 
@@ -51,6 +51,90 @@ def message_tray(title, depth, rect, parent):
             TRAY.fullmatch(title or '') is not None)
 
 
+def browser_tree(title, depth, rect, parent):
+    """Match the tall upper-left tool panel, allowing space for the Data panel."""
+    x, y, w, h = rect
+    px, py, pw, ph = parent
+    return (title == 'Fusion360' and depth == 32 and
+            0 <= x - px <= pw // 3 and 0 <= y - py <= ph // 4 and
+            180 <= w <= pw // 3 and ph // 2 <= h <= ph and
+            x + w <= px + pw and y + h <= py + ph)
+
+
+def reset_layer(user, hwnd):
+    """Recreate the transparent Qt tool surface without moving or activating it."""
+    style_index, layered, tool = -20, 0x80000, 0x80
+    style = user.GetWindowLongW(hwnd, style_index)
+    if style != (layered | tool) or not user.IsWindowVisible(hwnd):
+        return
+    try:
+        user.SetWindowLongW(hwnd, style_index, tool)
+    finally:
+        if user.GetWindowLongW(hwnd, style_index) == tool:
+            user.SetWindowLongW(hwnd, style_index, style)
+    # Invalidate the frame and children. Leave painting on Fusion's UI thread.
+    user.RedrawWindow(hwnd, None, None, 0x0400 | 0x0080 | 0x0004 | 0x0001)
+
+
+def native_browser(xid, parent):
+    """Run under Wine. Match both XIDs and the native owner before touching Qt."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    user = c.WinDLL('user32')
+    callback = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    user.EnumWindows.argtypes = [callback, w.LPARAM]
+    user.GetWindow.argtypes = [w.HWND, w.UINT]
+    user.GetWindow.restype = user.GetForegroundWindow.restype = w.HWND
+    user.GetPropW.argtypes = [w.HWND, w.LPCWSTR]
+    user.GetPropW.restype = w.HANDLE
+    user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+    user.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+    user.GetWindowLongW.argtypes = [w.HWND, c.c_int]
+    user.SetWindowLongW.argtypes = [w.HWND, c.c_int, w.LONG]
+    prop = '__wine_x11_whole_window'
+
+    @callback
+    def visit(hwnd, _):
+        if user.GetPropW(hwnd, prop) != xid:
+            return True
+        owner = user.GetWindow(hwnd, 4)  # GW_OWNER
+        if (not owner or user.GetPropW(owner, prop) != parent or
+                user.GetForegroundWindow() not in (hwnd, owner)):
+            return False
+        pid, other = w.DWORD(), w.DWORD()
+        user.GetWindowThreadProcessId(hwnd, c.byref(pid))
+        user.GetWindowThreadProcessId(owner, c.byref(other))
+        name = c.create_unicode_buffer(128)
+        user.GetClassNameW(hwnd, name, len(name))
+        if (pid.value and pid.value == other.value and
+                re.fullmatch(r'Qt[0-9]+QWindowToolSaveBits', name.value)):
+            reset_layer(user, w.HWND(hwnd))
+        return False
+
+    user.EnumWindows(visit, 0)
+
+
+def repair_browser(key, prefix):
+    """Use only the installed deployment's isolated Python, with no design startup."""
+    import fcntl
+    from window_health import owned_process
+
+    wid, pid, parent = key
+    try:
+        from scripting import Scripting, winpath
+        with open('/run/user/1000/wine-activity.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            deployment = Scripting(prefix, Path.home()).deployment()
+            if not owned_process(pid, prefix):
+                return
+            subprocess.run(['wine', str(deployment / 'Python/python.exe'), '-I', '-S',
+                            winpath(__file__), str(wid), str(parent)], timeout=10,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (ImportError, ValueError, OSError, subprocess.TimeoutExpired):
+        pass  # Unavailable on older images. Keep the other window fixes running.
+
+
 def rectangles(window, kind):
     return [(r.x, r.y, r.width, r.height)
             for r in window.shape_get_rectangles(kind).rectangles]
@@ -70,7 +154,7 @@ class Overlays:
     holds the latest native tray shape for restoring mouse and visual bounds.
     """
 
-    def __init__(self, display, owns):
+    def __init__(self, display, owns, repair=None):
         from Xlib import X, Xatom, error
         from Xlib.ext import shape
         self.display = display
@@ -84,6 +168,34 @@ class Overlays:
         self.saved = {}
         self.outlines = {}
         self.last_focus = {}
+        self.repair = repair
+        self.tree_key = None
+        self.tree_check = 0
+        self.empty_samples = 0
+
+    def check_browser(self, w, key, now):
+        """A mapped tree can retain its row outlines with an entirely empty header."""
+        if self.tree_key != key:
+            self.tree_key, self.empty_samples = key, 0
+        if now < self.tree_check:
+            return
+        self.tree_check = now + 1
+        # Only check a small strip inside the opaque header, never row text.
+        bounds = rectangles(w, self.shape.SK.Bounding)
+        if (len(bounds) < 3 or bounds[0][:2] != (0, 0) or
+                bounds[0][2] < 150 or bounds[0][3] < 20):
+            self.empty_samples = 0
+            return
+        image = w.get_image(12, 8, 128, 8, self.X.ZPixmap, 0xffffffff)
+        if not image or len(image.data) != 128 * 8 * 4 or any(image.data):
+            self.empty_samples = 0
+            return
+        self.empty_samples += 1
+        if self.empty_samples == 3:
+            # A successful reset gives the panel a new XID. Avoid reset loops
+            # when a compositor returns empty pixels even for a healthy window.
+            self.tree_check = now + 30
+            self.repair(key)
 
     def rect(self, window):
         origin = self.root.translate_coords(window, 0, 0)
@@ -200,6 +312,7 @@ class Overlays:
             except self.error:
                 continue
         keep = set()
+        tree = None
         for wid, (pid, w) in clients.items():
             if wid in normal:
                 continue
@@ -209,12 +322,20 @@ class Overlays:
                         scalar(w, self.atom['WM_WINDOW_TYPE']) != self.atom['WM_WINDOW_TYPE_DIALOG']):
                     continue
                 rect = self.rect(w)
-                if message_tray(w.get_wm_name(), w.get_geometry().depth, rect, normal[owner.id][1]):
-                    key = wid, pid, owner.id
+                key = wid, pid, owner.id
+                title, depth, parent = w.get_wm_name(), w.get_geometry().depth, normal[owner.id][1]
+                if message_tray(title, depth, rect, parent):
                     keep.add(key)
                     self.smooth_tray(w, key, rect[2:])
+                elif (self.repair and active in (wid, owner.id) and
+                      browser_tree(title, depth, rect, parent) and
+                      scalar(w, self.atom['WM_WINDOW_OPACITY']) is None):
+                    tree = key
+                    self.check_browser(w, key, now)
             except self.error:
                 continue
+        if tree is None:
+            self.tree_key = None
         for w in self.root.query_tree().children if normal else ():
             try:
                 owner = w.get_wm_transient_for()
@@ -231,10 +352,21 @@ class Overlays:
                 if opacity == 0 and key in self.saved:
                     opacity = self.saved[key]
                 rect = self.rect(w)
+                # Wine can map the readout outside _NET_CLIENT_LIST. Give the
+                # shape and opacity policies exclusive use of its input region.
+                foreground = now - self.last_focus[pid] < .15
+                if foreground and message_tray(w.get_wm_name(), w.get_geometry().depth, rect, parent):
+                    if key in self.saved:
+                        self.restore(key)
+                    keep.add(key)
+                    self.smooth_tray(w, key, rect[2:])
+                    continue
+                if key in self.outlines:
+                    self.restore_tray(key)
                 kind = classify(w.get_wm_name(), opacity, rect, parent)
                 modal = any(other != owner.id and other_pid == pid and box[2] > 100 and box[3] > 80
                             for other, (other_pid, box) in normal.items())
-                if should_hide(kind, now - self.last_focus[pid] < .15, modal):
+                if should_hide(kind, foreground, modal):
                     keep.add(key)
                     self.apply(w, key, opacity, rect[2:])
             except self.error:
@@ -256,6 +388,7 @@ def main(mode):
     """Toggle the private policy or run its single watcher until disabled."""
     # The launcher's read-only staging mount also works on retained images
     # with window_health.py and python3-xlib installed.
+    import fcntl
     sys.path.insert(0, '/usr/local/lib/cad-capsule')
     from window_health import open_display, owned_process
     state = Path.home() / '.local/state/cad-capsule'
@@ -281,7 +414,8 @@ def main(mode):
     if not display.has_extension('SHAPE'):
         raise SystemExit('The display lacks X11 SHAPE support.')
     prefix = Path(os.environ['WINEPREFIX'])
-    overlays = Overlays(display, lambda pid: owned_process(pid, prefix))
+    overlays = Overlays(display, lambda pid: owned_process(pid, prefix),
+                        lambda key: repair_browser(key, prefix))
     if mode == 'enable':
         marker.touch(mode=0o600)
         display.close()
@@ -310,4 +444,7 @@ def main(mode):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    if sys.platform == 'win32':
+        native_browser(int(sys.argv[1]), int(sys.argv[2]))
+    else:
+        main(sys.argv[1])
