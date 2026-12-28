@@ -148,6 +148,34 @@ Temporary startup diagnostics were disabled and their queued requests cleared.
 Test designs and diagnostic startup actions are not part of the normal launcher
 or the published image.
 
+## Fusion file dialogs, Browser panels and measurement text
+
+On Fusion 2707.1.38 under GNOME XWayland at 192 Wine DPI, a translucent
+unmanaged window covered nearly the full client while the smaller file
+dialog retained keyboard focus. With the optional overlay policy active, the
+backdrop had zero opacity and an empty mouse input region. The user confirmed
+mouse interaction with the dialog and normal app switching with the Browser
+expanded. A separate test on disposable X11 windows checked restoration of
+opacity and input while preserving a custom bounding shape. These checks
+cover one desktop and one dialog layout. Other modal workflows and compositor
+versions remain unverified.
+
+The lower-right readout was a separate 32-bit Qt message tray. Its text
+remained fuzzy at rest with high-DPI and high-resolution canvas graphics
+enabled. At 200% Wine scale and 125% desktop scale, the user confirmed that
+removing the extra X11 visual outline made the native text sharper and
+readable. A disposable X11 fixture checked transfer of successive outlines
+to the input region and restoration of the latest one on disable. No alternate
+measurement display or design edits were involved. The live checks used an
+existing Wine session. A fresh launch with the combined policy, long sessions,
+other display scales and later Fusion builds remain unverified.
+
+The overlay consolidation passed 120 source tests. Disposable X11 windows
+also confirmed that a shorter label releases the previous mouse region.
+After toggling the policy off and on, one watcher was active and its staged
+source matched the checkout. The check did not launch Fusion or rebuild the
+image.
+
 ## Public automated checks
 
 The [CI workflow](../.github/workflows/check.yml) contains no Autodesk software
@@ -155,7 +183,8 @@ and publishes no image or runtime-state artifacts. It checks:
 
 - Unit tests for installation state, launcher selection, scoped DLL overrides,
   DPI configuration, add-in lifecycle, browser relay, desktop registration,
-  callback argument preservation, window health policy, and publication rules.
+  callback argument preservation, window health policy, overlay matching and
+  restoration, and publication rules.
 - The exact Git index against a reviewed text-source allowlist and common secret
   shapes, plus shell syntax.
 - Building the free-dependency image and starting its persistent session/private
@@ -189,8 +218,8 @@ Intermittent UI/window faults can still require the full Wine restart documented
 above; closing only the Fusion window is not always sufficient recovery.
 
 The native selector remains a known compatibility problem. The replacement
-chooser, disabled embedded-browser sandbox, and optional desktop-warning policy
-are explicit workarounds with the behavior described in the setup guide.
+chooser, disabled embedded-browser sandbox, optional desktop-warning policy
+and window overlay helper are workarounds described in the setup guide.
 The container shares the host X server and GPU and is not a strong desktop
 security boundary. Keep a private snapshot and the known-working image before
 changing the runner; application snapshots do not guarantee continued access to

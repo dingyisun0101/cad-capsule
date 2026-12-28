@@ -232,6 +232,50 @@ application-supplied `msvcp140.dll` only for `Fusion360.exe`, when available and
 when no per-application override exists. Identity Manager's selection and global
 Wine overrides are preserved. No runtime DLL is patched or redistributed.
 
+## Gray file dialogs and floating Browser panels
+
+A gray layer can sit above the actual file dialog under Wine on XWayland.
+Keyboard focus still reaches the dialog. Press Esc to dismiss it if it blocks
+the desktop. The same symptom appears in
+[Wine report 60816](https://list.winehq.org/hyperkitty/list/wine-bugs@list.winehq.org/thread/DX4K37R6CPTMLTTDWZ2X3Z6VHXZC4TNY/).
+
+Run `./capsule window-overlays enable` to try the workaround in the current
+session. The launcher stages the project's Python helper on the existing
+read-only installer mount and starts it inside the container. This also works
+with retained images that include the window health helper and Python Xlib.
+The display needs X11 SHAPE support. No image rebuild or DPI change is needed.
+
+The helper checks Fusion's window class, process, private Wine prefix, owner
+and geometry. When a second managed Fusion window is present it makes the
+matching translucent backdrop invisible and passes clicks through it.
+Fusion still controls which commands are enabled. While another app has focus
+the helper hides matching unmanaged Browser and tool panels. Switching back
+restores their opacity and mouse input. The helper polls periodically, so a flash
+can occur during a transition. A different Wine or Fusion version can change
+the window layout and prevent matching.
+
+Run `./capsule window-overlays disable` to stop the helper and restore
+surviving windows. This setting is independent of desktop health warnings.
+If a forced termination left a panel invisible, save your work and restart
+the [Wine session](#restart-the-full-wine-session).
+
+## Blurry edge lengths or face areas
+
+If the lower-right measurement text looks broken even when the camera is
+still, try `./capsule window-overlays enable`. The same helper recognizes
+Fusion's native transparent message tray. On the tested system Wine supplied
+a second outline around the individual letters. The helper keeps that
+outline for mouse input and lets the tray's own transparency draw the text.
+It updates the input region when Wine supplies a new outline. Fusion retains
+control of selection, measurement, precision, units and formatting. If the
+tray changes to a shape the helper cannot recognize, it releases the previous
+mouse region and leaves the new outline intact.
+
+Check a selected edge and a face, then clear the selection. If the tray
+develops artifacts, `./capsule window-overlays disable` rolls back all three
+window adjustments. This policy leaves Wine DPI, desktop scaling and graphics
+preferences unchanged. It cannot sharpen the entire viewport.
+
 ## Repeated “Wait / Force Quit” warnings
 
 `./capsule window-health suppress` opts only Fusion windows in this private prefix

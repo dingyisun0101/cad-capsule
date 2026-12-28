@@ -21,6 +21,7 @@ license/authentication bypasses. Read [publication boundaries](docs/LEGAL.md).
 | `container/runtime.py` | Wine initialization, installer/launcher, callback routing, optional runtime settings |
 | `container/new_design_bridge.py` | Original Fusion add-in template with a local HTML chooser |
 | `container/window_health.py` | Optional prefix/process-scoped X11 ping policy |
+| `container/window_overlays.py` | Optional Fusion dialog, Browser and native measurement fixes, staged at launch |
 | `container/scripting.py` | Fusion interpreter selection, private package tooling, script scaffolds and dependency locks |
 | `container/shell_folders.c` | Original Windows known-folder preflight, compiled during image build |
 | `container/materials.py` | Private material-cache CLI and temporary main-thread Fusion download add-in |
@@ -91,6 +92,11 @@ Keep these tested constraints explicit during refactoring:
 - Scope the health policy to the Fusion window class, owning executable, and
   exact private prefix. Preserve all protocols except the optional ping removal;
   do not change global desktop timeouts or relax X authorization.
+- Keep overlay handling independent of the health policy. Verify the Fusion
+  process, prefix, window role and owner before changing X11 regions. Preserve
+  native measurement text and restore input and opacity when disabling the
+  helper. The launcher stages this script on the read-only installer mount so
+  existing images can use it without a rebuild.
 - Discover the running Fusion deployment and verify its Windows Python ABI.
   Keep package tooling out of the vendor tree, replay dependency hashes, and
   preserve old script dependencies on a failed installation. Script-local

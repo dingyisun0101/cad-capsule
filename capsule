@@ -77,15 +77,26 @@ def prepare_state():
 
 
 def stage_input(source, suffix):
+    """Publish a complete private copy without writing through a cached link."""
     source = Path(source).expanduser().resolve(strict=True)
     if not source.is_file() or not source.name.lower().endswith(suffix):
         raise ValueError("Choose an existing input file of the documented type.")
     with source.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     destination = prepare_state() / "installers" / (digest + suffix)
-    if not destination.exists():
-        shutil.copyfile(source, destination)
-        destination.chmod(0o600)
+    if not destination.exists() and not destination.is_symlink():
+        # A second launcher may try to stage the same digest concurrently.
+        # Link the complete 0600 file into place without replacing any entry.
+        with tempfile.NamedTemporaryFile(dir=destination.parent) as private:
+            with source.open("rb") as stream:
+                shutil.copyfileobj(stream, private)
+            private.flush()
+            try:
+                os.link(private.name, destination)
+            except FileExistsError:
+                pass
+    if destination.is_symlink() or not destination.is_file():
+        raise ValueError("The staged input must be a regular file.")
     return "/installers/" + destination.name
 
 
@@ -368,8 +379,23 @@ def up():
     raise ValueError("Container session did not become ready; inspect podman logs locally.")
 
 
+def overlay_helper(mode):
+    """Use the existing read-only staging mount, including on retained images."""
+    source = ROOT / "container/window_overlays.py"
+    script = stage_input(source, ".py")
+    staged = state_root() / "installers" / Path(script).name
+    if staged.is_symlink() or staged.read_bytes() != source.read_bytes():
+        raise ValueError("The staged window helper differs from the project source.")
+    flags = ["--detach"] if mode == "watch" else []
+    engine("exec", *flags, NAME, "python3", "-I", script, mode, stdout=subprocess.DEVNULL)
+
+
 def execute(*arguments, interactive=False, detached=False):
     up()
+    if arguments[:2] == ("capsule-runtime", "launch"):
+        marker = state_root() / "home/.local/state/cad-capsule/fusion-window-overlays"
+        if marker.is_file():
+            overlay_helper("watch")
     flags = ["exec"]
     if interactive:
         flags.append("-it")
@@ -428,6 +454,8 @@ def main():
     design.add_argument("--native-new-design", dest="new_design_bridge", action="store_const", const=False,
                         help="Disable the new-design compatibility add-in on restart.")
     commands.add_parser("window-health").add_argument("mode", choices=("suppress", "restore"))
+    commands.add_parser("window-overlays", help="Control Fusion dialog, Browser and readout fixes.").add_argument(
+        "mode", choices=("enable", "disable"))
     commands.add_parser("host-browser").add_argument("mode", choices=("enable", "disable"))
     commands.add_parser("callback").add_argument("url")
     scripting = commands.add_parser("python", help="Set up Fusion Python scripts: setup, new, install, check.")
@@ -451,6 +479,12 @@ def main():
             stop()
         elif args.command == "window-health":
             execute("capsule-runtime", "window-health", args.mode)
+        elif args.command == "window-overlays":
+            up()
+            overlay_helper(args.mode)
+            if args.mode == "enable":
+                overlay_helper("watch")
+            print(f"Fusion window overlay workaround {args.mode}d.")
         elif args.command == "host-browser":
             configure_host_browser(args.mode == "enable")
         elif args.command == "callback":

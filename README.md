@@ -200,6 +200,23 @@ are retained on interruption. The temporary helper stops and disables its own
 startup afterward. See [the library procedure](docs/MATERIALS.md) for resuming,
 cache locations, and verification limits.
 
+## Gray file dialogs, floating panels and blurry measurements
+
+If a file dialog accepts keyboard input but ignores the mouse, or the Browser
+tree stays above other applications, try this optional X11 workaround. It can
+also improve the clarity of Fusion's lower-right length and area readout on
+fractionally scaled desktops. You can toggle it with Fusion open. The choice
+persists across launches.
+
+```bash
+./capsule window-overlays enable
+./capsule window-overlays disable  # Restore normal Wine window handling
+```
+
+See [file dialogs and panels](docs/TROUBLESHOOTING.md#gray-file-dialogs-and-floating-browser-panels)
+and [measurement text](docs/TROUBLESHOOTING.md#blurry-edge-lengths-or-face-areas)
+for details and limitations.
+
 ## Desktop health warnings
 
 To suppress repeated GNOME **Wait / Force Quit** warnings while Fusion is working:
@@ -221,10 +238,15 @@ State defaults to `~/.local/share/cad-capsule/`, outside the checkout:
 | Directory | Contents |
 | --- | --- |
 | `home/` | Wine prefix, installed application, browser profile, caches, account state |
-| `installers/` | Privately staged Windows installer and optional DXVK archive |
+| `installers/` | Privately staged Windows installer, optional DXVK archive and optional window helper source |
 | `projects/` | Files shared read-write at `/projects` in the container |
 | `snapshots/` | Offline copies of `home/` with image identity |
 | `runtime/` | Private session directories, removed when their container is stopped |
+
+The filesystem containing `installers/` must support hard links. The launcher
+copies each new input to a private temporary file in that directory before
+linking the completed file under its content hash. It rejects symbolic links
+at the destination.
 
 Save and close Fusion, then take an offline snapshot before experimenting with
 Wine versions or application updates:

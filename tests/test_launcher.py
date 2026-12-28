@@ -50,6 +50,54 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(launcher.main(), 0)
                 execute.assert_called_once_with('capsule-runtime', 'window-health', mode)
 
+    def test_window_overlay_control_stages_only_the_project_helper(self):
+        for mode in ("enable", "disable"):
+            with self.subTest(mode=mode), patch.object(launcher, "up"), patch.object(launcher, "engine") as engine, \
+                    patch.object(launcher.shutil, "which", return_value="/fixture/podman"), \
+                    patch.object(sys, "argv", ["capsule", "window-overlays", mode]):
+                self.assertEqual(launcher.main(), 0)
+                script, = (launcher.state_root() / "installers").glob("*.py")
+                self.assertEqual(script.read_bytes(), (ROOT / "container/window_overlays.py").read_bytes())
+                path = "/installers/" + script.name
+                engine.assert_any_call("exec", launcher.NAME, "python3", "-I", path, mode, stdout=subprocess.DEVNULL)
+                if mode == "enable":
+                    engine.assert_called_with("exec", "--detach", launcher.NAME, "python3", "-I", path, "watch",
+                                              stdout=subprocess.DEVNULL)
+                else:
+                    self.assertEqual(engine.call_count, 1)
+
+    def test_launch_only_runs_overlay_helper_for_opted_in_profile(self):
+        marker = launcher.state_root() / "home/.local/state/cad-capsule/fusion-window-overlays"
+        with patch.object(launcher, "up"), patch.object(launcher, "engine"), \
+                patch.object(launcher, "overlay_helper") as helper:
+            launcher.execute("capsule-runtime", "launch")
+            marker.parent.mkdir(parents=True)
+            marker.touch()
+            launcher.execute("capsule-runtime", "status")
+            helper.assert_not_called()
+            launcher.execute("capsule-runtime", "launch")
+            helper.assert_called_once_with("watch")
+
+    def test_changed_staged_overlay_helper_is_never_run(self):
+        with patch.object(launcher, "engine") as engine:
+            name = launcher.stage_input(ROOT / "container/window_overlays.py", ".py")
+            (launcher.state_root() / "installers" / Path(name).name).write_text("changed")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                launcher.overlay_helper("watch")
+            engine.assert_not_called()
+
+    def test_staging_rejects_dangling_link_before_writing_helper(self):
+        source = ROOT / "container/window_overlays.py"
+        name = launcher.hashlib.sha256(source.read_bytes()).hexdigest() + ".py"
+        destination = launcher.prepare_state() / "installers" / name
+        target = self.root / "unrelated"
+        destination.symlink_to(target)
+        with patch.object(launcher, "engine") as engine, self.assertRaisesRegex(ValueError, "regular file"):
+            launcher.overlay_helper("watch")
+        engine.assert_not_called()
+        self.assertTrue(destination.is_symlink())
+        self.assertFalse(target.exists())
+
     def test_scripting_arguments_are_forwarded_without_shell_or_host_path_changes(self):
         arguments = ['install', 'Example', '--wheelhouse', '/projects/my wheels', '--offline']
         with patch.object(sys, 'argv', ['capsule', 'python', *arguments]), patch.object(launcher.shutil, 'which', return_value='/fixture/podman'), patch.object(launcher, 'execute') as execute:
