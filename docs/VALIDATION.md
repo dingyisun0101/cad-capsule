@@ -13,7 +13,7 @@ screenshots, account data, and test designs are not published.
 | --- | --- |
 | Host | Ubuntu 26.04.1, GNOME Wayland through XWayland |
 | Hardware | Intel i9-13900KF, 32 GB RAM, NVIDIA RTX 4090 |
-| Host driver | NVIDIA 580.178.04 |
+| Host driver | NVIDIA 580.178.04 initially, 580.196.11 during the reboot recovery check |
 | Container | Ubuntu 24.04 userland, rootless Podman, private persistent home |
 | Wine | Staging 11.23 |
 | Fusion | 2706.1.17 initially; updated through the official streamer to 2707.1.23 |
@@ -189,9 +189,23 @@ The [optional cleanup monitor](TROUBLESHOOTING.md#automatic-wine-cleanup)
 detected a running Fusion process in the private prefix. A separate test
 simulated the transition from Fusion running to idle and stopped a real
 Wine server in a disposable prefix. The original server stayed running.
-The open project was left untouched, so automatic shutdown after a real
-Fusion exit and the subsequent relaunch remain unverified. This test also
-does not establish that restarting Wine alone prevents the blank canvas.
+In a later session the monitor reported `fusion-running` and then `cleaned`
+after Fusion shut down. Another launch reached the main window. These
+observations do not establish that cleanup prevents the blank canvas.
+
+## NVIDIA driver update and reboot recovery
+
+After a reboot, the private Podman CDI file still pointed to NVIDIA
+580.196.07. The host had loaded 580.196.11 and 31 of 57 mount sources
+were missing. Regenerating the file with the private toolkit restored all
+57 paths. Vulkan reported the RTX 4090 and Fusion initialized hardware
+DirectX 11 at 200% UI scale. The user confirmed launch.
+
+The [launcher refresh](TROUBLESHOOTING.md#nvidia-driver-updates) was then
+tested against an isolated copy of that stale file with the installed
+toolkit. It reproduced the working file exactly, backed up the stale one and
+left a second check unchanged. A future live driver update and reboot have
+yet to exercise automatic recovery.
 
 ## Public automated checks
 

@@ -16,6 +16,7 @@ license/authentication bypasses. Read [publication boundaries](docs/LEGAL.md).
 | --- | --- |
 | `capsule` | Host CLI: rootless Podman lifecycle, private state, staged inputs, desktop callback registration |
 | `host/browser_bridge.py` | Unix-socket relay to host Chrome that checks the caller's user ID |
+| `host/nvidia_cdi.py` | Check and refresh the private NVIDIA device configuration before container creation |
 | `Containerfile` | Free-dependency image; no Autodesk installation during build |
 | `container/session.sh` | Long-lived private D-Bus session and helper lifecycle |
 | `container/runtime.py` | Wine initialization, installer/launcher, callback routing, optional runtime settings |
@@ -33,7 +34,8 @@ license/authentication bypasses. Read [publication boundaries](docs/LEGAL.md).
 ## Run source checks
 
 Python 3.11 or newer is required. On Ubuntu, the desktop-routing tests also need
-`desktop-file-utils`, `xdg-utils`, `libglib2.0-bin`, and `python3-gi` (matching CI).
+`desktop-file-utils`, `xdg-utils`, `libglib2.0-bin`, and `python3-gi`. GPU refresh
+tests use PyYAML (`python3-yaml`) with temporary fixtures and a simulated toolkit.
 No Autodesk account or installed Fusion is needed for the unit suite.
 
 ```sh

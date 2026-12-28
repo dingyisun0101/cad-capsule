@@ -194,6 +194,19 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(Path(runtime_mount.split(":")[0]).is_relative_to(root / "runtime"))
         self.assertFalse(any("uid=" in item and item.startswith("--tmpfs") for item in command))
 
+    def test_gpu_check_precedes_creation_and_skips_reused_sessions(self):
+        root = launcher.prepare_state()
+        running = self.container(True)
+        order = []
+        with patch.object(launcher, "inspect", side_effect=[None, running, running]), \
+                patch.object(launcher, "xauthority", return_value=root / "cookie"), \
+                patch.object(launcher, "refresh_private_cdi", side_effect=order.append), \
+                patch.object(launcher, "engine", side_effect=lambda cmd, *a, **kw: order.append(cmd)), \
+                patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+            launcher.up()
+            launcher.up()
+        self.assertEqual(order, [root, "run"])
+
     def test_transient_inspect_failure_recovers_stopped_container_before_creation(self):
         old, new = self.container(False), self.container(True, identifier="b" * 64)
         results = [subprocess.CompletedProcess([], 125), subprocess.CompletedProcess([], 0),

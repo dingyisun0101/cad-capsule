@@ -250,6 +250,40 @@ See Autodesk's [design workflow](https://help.autodesk.com/cloudhelp/ENU/Fusion-
 [document creation API](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Documents_add.htm),
 and [design intent example](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/DocumentCreation_Sample.htm).
 
+## NVIDIA driver updates
+
+If startup fails after a reboot with `crun: cannot stat` and a versioned
+`libEGL_nvidia.so` path, Podman may still be requesting files from the previous
+driver. This happens before Wine starts. Compare the version in the missing
+filename with `cat /sys/module/nvidia/version`. Use the same launcher and
+environment as your desktop shortcut to run `./capsule gpu-check`.
+
+**System-managed CDI.** Use the host's
+[NVIDIA Container Toolkit procedure](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html)
+to refresh its device configuration. Cad Capsule leaves system directories
+and the driver alone.
+
+**Private Podman.** The launcher refreshes a dedicated, toolkit-generated
+`nvidia.yaml` before creating a new container. Running sessions are left
+alone. This applies only when all of the following are true.
+
+- The state directory (default `~/.local/share/cad-capsule`) contains
+  `tooling/containers.conf` and a real `tooling/cdi/` directory. Under
+  `[engine]`, `cdi_spec_dirs` lists only the absolute path to that directory.
+- The `podman` wrapper on `PATH` is `tooling/bin/podman` under that state
+  directory and uses this configuration, or `CONTAINERS_CONF` points to the
+  same absolute configuration path.
+- The launcher's Python has PyYAML (`python3-yaml` on Ubuntu). Put
+  `nvidia-ctk` and `nvidia-cdi-hook` on the host launcher's `PATH`.
+
+Reserve this private file for generated output. If the loaded driver version
+or a mount path is stale, Cad Capsule generates a candidate outside the
+scanned directory. It verifies the EGL version, host mount paths and
+`nvidia.com/gpu=all` before replacing the file atomically. The previous file
+is kept at `tooling/nvidia-cdi.previous`. If refresh fails, Podman still
+tries the existing setup. Check the toolkit and driver installation if
+`gpu-check` continues to fail. Keep both files private.
+
 ## Startup fails or no launcher is found
 
 If Podman reports that the container name is already in use, the launcher

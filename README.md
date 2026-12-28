@@ -34,6 +34,7 @@ redistributing anything.
 
 - [NVIDIA Container Toolkit with CDI](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html).
   `nvidia-ctk cdi list` must list `nvidia.com/gpu=all`.
+  For a private Podman installation, see [automatic GPU path refresh](docs/TROUBLESHOOTING.md#nvidia-driver-updates).
 - A desktop terminal with a local `DISPLAY` and working Xauthority cookie.
   Wayland uses the host's XWayland server; no `xhost +` is needed.
 - An authorized Autodesk account, an internet connection, and enough real free
@@ -263,6 +264,7 @@ State defaults to `~/.local/share/cad-capsule/`, outside the checkout:
 | `projects/` | Files shared read-write at `/projects` in the container |
 | `snapshots/` | Offline copies of `home/` with image identity |
 | `runtime/` | Private session directories, removed when their container is stopped |
+| `tooling/` | Optional private Podman installation, NVIDIA device configuration and previous configuration backup |
 
 The filesystem containing `installers/` must support hard links. The launcher
 copies each new input to a private temporary file in that directory before

@@ -14,6 +14,7 @@ ALLOWED = frozenset({
     "container/capsule-callback.desktop", "tools/check_publication.py",
     "tests/test_runtime.py", "tests/test_launcher.py", "tests/test_publication.py",
     "host/browser_bridge.py", "tests/test_browser_bridge.py",
+    "host/nvidia_cdi.py", "tests/test_nvidia_cdi.py",
     "container/new_design_bridge.py", "tests/test_new_design_bridge.py",
     "container/window_health.py", "tests/test_window_health.py",
     "container/window_overlays.py", "tests/test_window_overlays.py",

@@ -17,6 +17,7 @@ import tempfile
 import time
 
 from host.browser_bridge import CALLBACK_SCHEMES, exchange, validate_url
+from host.nvidia_cdi import refresh_private_cdi
 
 ROOT = Path(__file__).resolve().parent
 NAME = os.environ.get("CAPSULE_CONTAINER", "cad-capsule")
@@ -338,6 +339,7 @@ def create_session():
             "--volume", f"{root / 'projects'}:/projects:rw"]
     if os.environ.get("CAPSULE_GPU", "nvidia") == "nvidia":
         args.extend(["--device=nvidia.com/gpu=all"])
+        refresh_private_cdi(root)
     else:
         raise ValueError("This initial launcher supports NVIDIA CDI; other GPU wiring is not implemented.")
     try:
