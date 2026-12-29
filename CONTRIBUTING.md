@@ -104,8 +104,11 @@ Keep these tested constraints explicit during refactoring:
   installer mount so existing images can use it without a rebuild.
 - Arm Wine cleanup only after observing the installed Fusion process in this
   prefix. Preserve the grace period, server identity check, command lock and
-  final process scan. Unknown clients must delay shutdown. The installer
-  or launcher returning alone must never trigger cleanup.
+  final process scan. Only recognize leftover Fusion helpers by their
+  expected invocation and process identity observed with that session.
+  Unknown clients must delay shutdown. The installer or launcher returning
+  alone must never trigger cleanup. Keep emergency shutdown on the host
+  and recheck the target after desktop confirmation.
 - Discover the running Fusion deployment and verify its Windows Python ABI.
   Keep package tooling out of the vendor tree, replay dependency hashes, and
   preserve old script dependencies on a failed installation. Script-local

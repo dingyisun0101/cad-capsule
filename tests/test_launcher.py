@@ -288,6 +288,85 @@ class LauncherTests(unittest.TestCase):
                 launcher.stop()
         engine.assert_not_called()
 
+    def force_target(self, identifier="a" * 64):
+        return dict(self.container(True, identifier), Mounts=[
+            {"Source": str(launcher.state_root() / "home"), "Destination": "/home/capsule"}])
+
+    def test_force_quit_rechecks_session_and_stops_only_after_explicit_confirmation(self):
+        current = self.force_target()
+        server = subprocess.CompletedProcess([], 0, stdout="HPID COMMAND\n100 wineserver\n")
+        with patch.object(launcher, "inspect", return_value=current), \
+                patch.object(launcher.shutil, "which", return_value="/fixture/zenity"), \
+                patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as ui, \
+                patch.object(launcher, "engine", return_value=server) as engine, \
+                patch.object(launcher, "cleanup_runtime") as cleanup, patch.object(launcher, "up") as up:
+            launcher.force_quit()
+            self.assertIn("--default-cancel", ui.call_args.args[0])
+            self.assertEqual([call.args[0] for call in engine.call_args_list], ["top", "top", "stop", "rm"])
+            engine.assert_any_call("stop", "--time=3", current["Id"])
+            engine.assert_called_with("rm", current["Id"])
+            cleanup.assert_called_once_with(current)
+            up.assert_not_called()
+
+    def test_force_quit_cancel_timeout_or_dialog_failure_never_stops(self):
+        with patch.object(launcher, "inspect", return_value=self.force_target()), \
+                patch.object(launcher.shutil, "which", return_value="/fixture/zenity"), \
+                patch.object(launcher.subprocess, "run") as ui, \
+                patch.object(launcher, "engine", return_value=subprocess.CompletedProcess([], 0, stdout="")) as engine:
+            for code in (1, 5, -1):
+                ui.return_value.returncode = code
+                launcher.force_quit()
+            self.assertEqual([c.args[0] for c in engine.call_args_list], ["top"] * 3)
+
+    def test_force_quit_refuses_replacement_session_or_foreign_home(self):
+        current = self.force_target()
+        other = self.force_target("b" * 64)
+        foreign = dict(current, Mounts=[{"Source": "/elsewhere", "Destination": "/home/capsule"}])
+        for refreshed, pid in ((other, 31), (current, 32), (foreign, 31)):
+            with self.subTest(pid=pid), patch.object(launcher, "inspect", side_effect=[current, refreshed]), \
+                    patch.object(launcher.shutil, "which", return_value="/fixture/zenity"), \
+                    patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                    patch.object(launcher, "engine", side_effect=[
+                        subprocess.CompletedProcess([], 0, stdout=f"{p} wineserver\n") for p in (31, pid)]) as engine:
+                with self.assertRaises(ValueError):
+                    launcher.force_quit()
+                self.assertTrue(all(c.args[0] == "top" for c in engine.call_args_list))
+
+    def test_force_quit_rejects_rapid_relaunch_on_the_same_wine_server(self):
+        proc = self.root / "proc"
+        app = proc / "45"
+        app.mkdir(parents=True)
+        (app / "cmdline").write_bytes(b"C:\\fixture\\Fusion360.exe\0private-argument\0")
+        listing = "HPID COMMAND\n31 wineserver\n45 CrBrowserMain\n"
+        stat = app / "stat"
+        stat.write_text("45 (CrBrowserMain) S " + "0 " * 18 + "123")
+        first = launcher.quit_processes(listing, proc)
+        self.assertEqual(first[1], {("45", b"123")})
+        self.assertEqual(first, launcher.quit_processes(listing.replace("CrBrowserMain", "worker"), proc))
+        stat.write_text("45 (worker) S " + "0 " * 18 + "456")
+        replacement = launcher.quit_processes(listing, proc)
+        self.assertEqual(first[0], replacement[0])
+        self.assertNotEqual(first[1], replacement[1])
+        with patch.object(launcher, "inspect", return_value=self.force_target()), \
+                patch.object(launcher.shutil, "which", return_value="/fixture/zenity"), \
+                patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                patch.object(launcher, "engine"), \
+                patch.object(launcher, "quit_processes", side_effect=[first, replacement]), \
+                patch.object(launcher, "remove_session") as remove:
+            with self.assertRaisesRegex(ValueError, "session changed"):
+                launcher.force_quit()
+            remove.assert_not_called()
+
+    def test_force_quit_of_stopped_container_never_launches_it(self):
+        with patch.object(launcher, "inspect", return_value=self.container(False)), \
+                patch.object(launcher.shutil, "which", return_value="/fixture/zenity"), \
+                patch.object(launcher.subprocess, "run") as ui, patch.object(launcher, "engine") as engine, \
+                patch.object(launcher, "up") as up:
+            launcher.force_quit()
+            self.assertIn("--info", ui.call_args.args[0])
+            engine.assert_not_called()
+            up.assert_not_called()
+
     def test_snapshot_requires_a_stopped_container(self):
         with patch.object(launcher, "inspect", return_value={"State": {"Running": True}}), self.assertRaises(ValueError):
             launcher.snapshot()

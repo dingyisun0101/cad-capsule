@@ -63,6 +63,66 @@ remain a known limitation; this procedure does not establish that the
 intermittent fault is fixed. If the problem returns, retain private logs and
 record the triggering action before changing graphics settings.
 
+## Force quit a stuck session
+
+If Fusion still has a process after you try to close it, the automatic
+monitor will keep waiting. A slow save, a hidden sign-in dialog and a real
+hang can all look the same to a process monitor. Save any work you can.
+If the problem occurs during sign-in, check the newest Autodesk page in
+Chrome for an **Open** prompt first.
+
+Run `./capsule force-quit` on the host, using the same wrapper or environment
+as the launch command. The command needs Zenity. A desktop launcher can
+also point to this command. The host asks for confirmation outside Wine.
+Cancel, closing the prompt or letting it expire after 60 seconds leaves
+Fusion alone.
+
+**Force Quit affects the whole selected Cad Capsule.** All unsaved changes
+are lost and updates or downloads can be interrupted. The command checks
+the managed container, private home, container start time, Wine server IDs
+and Fusion and launcher processes again after confirmation. If Fusion
+restarts while the prompt is open, make a new request.
+Podman gives the container three seconds to stop before forcing it down.
+The launcher removes that container and its temporary session directory.
+The next launch uses the existing installation and saved projects.
+
+### Desktop shortcuts for Force Quit
+
+Install Zenity on the host (`sudo apt install zenity` on Ubuntu). Both
+shortcuts below use the same confirmation prompt. Replace
+`/absolute/path/to/capsule` with the absolute path to the executable used
+for your normal launch. If the launch command uses a wrapper to configure
+Podman, use the wrapper here too. Omit the usual `launch` options.
+
+For a searchable shortcut, save this as
+`~/.local/share/applications/cad-capsule-force-quit.desktop`.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Force Quit Fusion
+Exec="/absolute/path/to/capsule" force-quit
+Icon=application-exit
+Terminal=false
+Categories=Utility;
+```
+
+For a right-click action, add `Actions=ForceQuit;` to the `[Desktop Entry]`
+section of your existing Fusion launcher. If it already has an `Actions`
+line, append `ForceQuit;` to that list. Keep the original launch command
+and append this separate section at the end of the file.
+
+```ini
+[Desktop Action ForceQuit]
+Name=Force Quit Fusion…
+Icon=application-exit
+Exec="/absolute/path/to/capsule" force-quit
+```
+
+Validate the edited files with `desktop-file-validate` and refresh the
+menu with `update-desktop-database ~/.local/share/applications`. To check
+the shortcut while Fusion is running, open it and choose **Cancel**.
+
 ## Automatic Wine cleanup
 
 Run `./capsule wine-cleanup enable` to monitor the current session and
@@ -81,7 +141,7 @@ a stopped container.
 | --- | --- |
 | `waiting-for-fusion` | The helper has not seen Fusion on this Wine server. |
 | `fusion-running` | At least one Fusion process is still open. |
-| `waiting-for-other-clients` | Another Wine client, installer or unrecognized process is still active. |
+| `waiting-for-other-clients` | Another Wine client, new launcher, installer or unrecognized process is still active. |
 | `waiting-for-command` | A capsule command such as an install, shell or script operation holds the shared lock. |
 | `waiting-for-idle` | The helper is waiting for ten seconds with a stable set of background services. |
 | `cleaned` | Wine shutdown completed. The helper remains available for the next launch. |
@@ -90,9 +150,16 @@ a stopped container.
 The helper checks again under an exclusive lock before running
 `wineserver -k` and `wineserver -w` for this prefix. It permits only known
 Wine system services, the desktop shell, the deployed ADP client service and
-the resident Edge update core with stable CPU counters. Unknown Wine clients
-delay shutdown. A launch during the grace period resets the timer. Use the
-capsule CLI for other Wine work so commands share the same lock. Direct
+the resident Edge update core with stable CPU counters.
+
+After a normal exit or crash, some Fusion helpers can survive. The monitor
+accepts the original launcher, Identity Manager service, document services,
+Qt renderers and Fusion or Identity Manager WebView processes only if it saw
+the same process ID, start time and helper role alongside Fusion on this
+Wine server. A new launcher or unknown client blocks cleanup. Changes to
+the helper set restart the ten-second timer. The monitor never infers that
+a running Fusion process is disposable from a missing window or inactivity.
+Use the capsule CLI for other Wine work so commands share the same lock. Direct
 `podman exec` commands bypass this lock. The automatic policy leaves the
 container running. A full container restart remains a separate recovery step.
 

@@ -211,6 +211,28 @@ In a later session the monitor reported `fusion-running` and then `cleaned`
 after Fusion shut down. Another launch reached the main window. These
 observations do not establish that cleanup prevents the blank canvas.
 
+### Recovery from a stalled sign-in
+
+On one launch Identity Manager reported that the cached session had
+expired. Cad Capsule dispatched the sign-in request to Chrome. No callback
+arrived before shutdown. The blank Identity Manager dialog ignored Close
+and Escape. After that helper was terminated, the startup window accepted
+a normal Close and the Wine monitor reported `cleaned`. A later launch
+received the Chrome callback, authenticated and initialized hardware
+graphics. The cause of the missing first callback remains unknown.
+
+The updated monitor recognized the launcher and helper processes in the
+running session. Fixtures covered a simulated crash with surviving helpers,
+an overlapping launcher and a reused process ID. The desktop entries and
+the live shutdown target were checked without stopping the new session.
+Tests simulated confirmation, cancellation, timeout and target replacement,
+including a new Fusion process using the same Wine server.
+An offline disposable container deliberately ignored termination. After
+three seconds Podman forced that container to exit. The launcher removed it
+and preserved the test file on its host mount. The live container retained
+its original ID and running state. A real Fusion force quit and automatic
+cleanup after a new crash with surviving helpers remain unverified.
+
 ## NVIDIA driver update and reboot recovery
 
 After a reboot, the private Podman CDI file still pointed to NVIDIA

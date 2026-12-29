@@ -15,6 +15,9 @@ SERVER = (20, 123)
 FUSION = wc.Sample(SERVER, True, False)
 IDLE = wc.Sample(SERVER, False, False)
 APP = r'C:\users\capsule\AppData\Local\Autodesk\webdeploy\production\fixture\Fusion360.exe'
+DEPLOY = APP.rsplit('\\', 1)[0] + '\\'
+EDGE = r'C:\Program Files (x86)\Microsoft\EdgeWebView\Application\1.2.3.4\msedgewebview2.exe'
+PROFILE = r'--user-data-dir=C:\users\capsule\AppData\Local\ADPWebView\Fusion360\100\cache_1\EBWebView'
 
 
 class CleanupTests(unittest.TestCase):
@@ -69,6 +72,65 @@ class CleanupTests(unittest.TestCase):
                 self.assertEqual(wc.role(command), 'busy')
         self.process(25, [r'C:\tmp\streamer.exe'])
         self.assertTrue(wc.sample(self.prefix, self.proc).busy)
+
+    def test_recognizes_only_expected_helper_invocations(self):
+        identity = DEPLOY + r'Autodesk Identity Manager\AdskIdentityManager.exe'
+        node = DEPLOY + r'NODEJS\node.exe'
+        module = DEPLOY + r'FremontJsLib\lib.fremont.nodejs.js'
+        profile = r'--user-data-dir=C:\users\capsule\AppData\Local\Autodesk\Identity Services\WebView2\EBWebView'
+        for args in ([identity, '--process_name', 'product', '--server_name', 'server'],
+                     [node, '--use-system-ca', module, '-s', 'id', '-p', '123', '-u'],
+                     [DEPLOY + 'adexmtsv.exe', 'folder', '-p', 'fixture'],
+                     [DEPLOY + 'QtWebEngineProcess.exe', '--type=renderer'],
+                     [EDGE, '--webview-exe-name=Fusion360.exe', PROFILE],
+                     [EDGE, '--webview-exe-name=AdskIdentityManager.exe', profile],
+                     [EDGE, '--type=crashpad-handler', PROFILE]):
+            with self.subTest(args=args):
+                self.assertEqual(wc.role(args), 'helper')
+        for args in ([identity, 'adskidmgr:/callback'], [node, 'other.js'],
+                     [node, '--use-system-ca', 'other.js', '-s', 'id', '-p', '123', '-u'],
+                     [DEPLOY + 'FusionLauncher.exe', '--update'],
+                     [r'C:\other\QtWebEngineProcess.exe', '--type=renderer'],
+                     [EDGE, '--webview-exe-name=Other.exe', PROFILE],
+                     [EDGE, '--webview-exe-name=Fusion360.exe', profile],
+                     [EDGE, '--webview-exe-name=Fusion360.exe', PROFILE, '--user-data-dir=other'],
+                     [EDGE, '--type=crashpad-handler', '--user-data-dir=other']):
+            with self.subTest(args=args):
+                self.assertEqual(wc.role(args), 'busy')
+
+    def test_crash_leaves_only_the_helpers_seen_during_the_same_session(self):
+        self.process(20, ['wineserver'], 'wineserver')
+        self.process(21, [DEPLOY + 'FusionLauncher.exe'])
+        app = self.process(22, [APP])
+        web = self.process(23, [EDGE, '--webview-exe-name=Fusion360.exe', PROFILE])
+        def observe(t):
+            return self.cycle.observe(wc.sample(self.prefix, self.proc), t)
+        self.assertFalse(observe(0))
+        app.rename(self.root / 'exited')
+        self.assertFalse(observe(1))
+        self.assertEqual(self.cycle.state, 'waiting-for-idle')
+        web.rename(self.root / 'closed')
+        self.assertFalse(observe(10))  # Changing helper set restarts the grace period.
+        self.assertTrue(observe(10 + wc.GRACE))
+        self.process(24, [DEPLOY + 'FusionLauncher.exe'])
+        self.assertFalse(observe(25))
+        self.assertEqual(self.cycle.state, 'waiting-for-other-clients')
+
+    def test_late_launcher_and_reused_helper_pid_never_inherit_shutdown_permission(self):
+        self.process(20, ['wineserver'], 'wineserver')
+        app = self.process(21, [APP])
+        late = self.process(22, [DEPLOY + 'FusionLauncher.exe'])
+        (late / 'stat').write_text('22 (launcher) S ' + '0 ' * 18 + '124')
+        self.cycle.observe(wc.sample(self.prefix, self.proc), 1)
+        app.rename(self.root / 'exited')
+        self.assertFalse(self.cycle.observe(wc.sample(self.prefix, self.proc), 2))
+        self.assertEqual(self.cycle.state, 'waiting-for-other-clients')
+        first = wc.Sample(SERVER, True, False, helpers=frozenset({((23, 100), 'helper')}))
+        changed = wc.Sample(SERVER, False, False, helpers=frozenset({((23, 101), 'helper')}))
+        self.cycle.observe(first, 3)
+        self.cycle.observe(changed, 4)
+        self.assertFalse(self.cycle.observe(changed, 100))
+        self.assertEqual(self.cycle.state, 'waiting-for-other-clients')
 
     def test_unreadable_identity_and_overlapping_servers_fail_closed(self):
         self.process(20, ['wineserver'], 'wineserver')

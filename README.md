@@ -139,6 +139,19 @@ deployment folders. If several fallback versions exist, use
 Keep the vendor launcher as the target; directly running `Fusion360.exe` failed
 in the local test.
 
+## When Fusion will not close
+
+Try closing Fusion normally so you can save your work. If it hangs, run
+`./capsule force-quit` from the same host environment as your launcher.
+With a private launcher, use its `force-quit` command. The desktop prompt
+requires Zenity and defaults to Cancel. You can also add
+[Force Quit Fusion to the desktop menu](docs/TROUBLESHOOTING.md#desktop-shortcuts-for-force-quit).
+
+**Confirming Force Quit discards unsaved changes and interrupts any
+installation, update or download inside that container.** The next launch
+creates a new container with your existing private home and saved projects.
+See [emergency shutdown](docs/TROUBLESHOOTING.md#force-quit-a-stuck-session).
+
 ## Automatic Wine cleanup
 
 This policy defaults to off. Enable it once for the private profile, even
@@ -150,9 +163,10 @@ while Fusion is open.
 ```
 
 After the last Fusion process exits, the helper waits for at least ten quiet
-seconds before ending the private Wine server and its remaining background
-services. The next launch starts Wine again. Closing a design tab leaves
-Fusion running. A quick relaunch cancels pending cleanup. To check the last
+seconds before ending the private Wine server and eligible background
+helpers, including leftovers from a crash. An unresponsive Fusion process
+still counts as running. The next launch starts Wine again. Closing a design
+tab leaves Fusion running. A quick relaunch cancels pending cleanup. To check the last
 shutdown, run `./capsule wine-cleanup status` again after closing Fusion.
 
 The Podman container, desktop helpers, installed software, sign-in data and

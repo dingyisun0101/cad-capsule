@@ -16,7 +16,31 @@ SYSTEM = {'services.exe', 'winedevice.exe', 'plugplay.exe', 'svchost.exe',
           'rpcss.exe', 'lsass.exe', 'conhost.exe'}
 LOADERS = {'wine', 'wine64', 'wine-preloader', 'wine64-preloader'}
 SERVERS = {'wineserver', 'wineserver64'}
-DEPLOYMENT = re.compile(r'c:/users/[^/]+/appdata/local/autodesk/webdeploy/production/[^/]+/([^/]+)')
+DEPLOYMENT = re.compile(r'c:/users/[^/]+/appdata/local/autodesk/webdeploy/production/[^/]+/(.+)')
+IDENTITY = 'autodesk identity manager/adskidentitymanager.exe'
+WEBVIEW = re.compile(r'c:/program files \(x86\)/microsoft/edgewebview/application/'
+                     r'\d+(?:\.\d+){3}/msedgewebview2\.exe')
+WEB_PROFILES = {
+    'fusion360.exe': re.compile(r'adpwebview/fusion360/\d+/cache_\d+/ebwebview'),
+    'adskidentitymanager.exe': re.compile(r'autodesk/identity services/webview2/ebwebview'),
+}
+
+
+def embedded_webview(options):
+    """Exclude standalone Edge, updater jobs and WebViews belonging to other apps."""
+    arguments = [s.replace('\\', '/').casefold() for s in options]
+    profiles = [s for s in arguments if s.startswith('--user-data-dir=')]
+    if len(profiles) != 1:
+        return False
+    local = re.fullmatch(r'--user-data-dir=c:/users/[^/]+/appdata/local/(.+)', profiles[0])
+    if not local:
+        return False
+    owners = [s.split('=', 1)[1] for s in arguments if s.startswith('--webview-exe-name=')]
+    # The crashpad process has the same private profile but no owner switch.
+    for owner, profile in WEB_PROFILES.items():
+        if profile.fullmatch(local[1]):
+            return owners == [owner] or (not owners and '--type=crashpad-handler' in arguments)
+    return False
 
 
 def role(command):
@@ -29,6 +53,24 @@ def role(command):
             return 'fusion'
         if deployment[1] == 'adpclientservice.exe' and options[:1] == ['-f']:
             return 'service'
+        # These are only candidates. They must have coexisted with Fusion on
+        # this server before exit. A callback or a fresh launch must block.
+        if deployment[1] == 'fusionlauncher.exe' and not options:
+            return 'launcher'
+        if deployment[1] == 'qtwebengineprocess.exe' and '--type=renderer' in options:
+            return 'helper'
+        if (deployment[1] == IDENTITY and len(options) == 4
+                and options[::2] == ['--process_name', '--server_name']):
+            return 'helper'
+        if deployment[1] == 'adexmtsv.exe' and len(options) == 3 and options[1] == '-p':
+            return 'helper'
+        if (deployment[1] == 'nodejs/node.exe' and len(options) == 7
+                and options[0] == '--use-system-ca' and options[2::2] == ['-s', '-p', '-u']
+                and options[1].replace('\\', '/').casefold() ==
+                path[:deployment.start(1)] + 'fremontjslib/lib.fremont.nodejs.js'):
+            return 'helper'
+    if WEBVIEW.fullmatch(path) and embedded_webview(options):
+        return 'helper'
     folder, _, name = path.rpartition('/')
     if folder in ('c:/windows/system32', 'c:/windows/syswow64'):
         if name in SYSTEM or (name == 'explorer.exe' and options == ['/desktop']):
@@ -36,7 +78,7 @@ def role(command):
     if (folder in ('c:/program files (x86)/microsoft/edgeupdate', 'c:/program files/microsoft/edgeupdate')
             and name == 'microsoftedgeupdate.exe' and options == ['/c']):
         return 'edge-core'
-    # This includes FusionLauncher, other applications, installers and updaters.
+    # This includes other applications, installers and updaters.
     return 'busy'
 
 
@@ -46,12 +88,14 @@ class Sample:
     fusion: bool
     busy: bool
     background: tuple = ()
+    helpers: frozenset = frozenset()
 
 
 def sample(prefix, proc=Path('/proc')):
     """Identify this server generation and its Wine clients without logging arguments."""
     servers, background = [], []
-    fusion = busy = False
+    fusion_starts, helpers = [], []
+    busy = False
     expected = os.fsencode('WINEPREFIX=' + str(prefix))
     for process in proc.iterdir():
         if not process.name.isdigit():
@@ -76,7 +120,9 @@ def sample(prefix, proc=Path('/proc')):
             command = (process / 'cmdline').read_bytes().rstrip(b'\0').decode().split('\0')
             kind = role(command)
             if kind == 'fusion':
-                fusion = True
+                fusion_starts.append(identity[1])
+            elif kind in ('launcher', 'helper'):
+                helpers.append((identity, kind))
             elif kind == 'busy':
                 busy = True
             else:
@@ -88,13 +134,21 @@ def sample(prefix, proc=Path('/proc')):
             continue  # A process exited while we inspected it.
         except (OSError, IndexError, ValueError):
             busy = True
-    return Sample(servers[0] if len(servers) == 1 else None, fusion, busy, tuple(sorted(background)))
+    # A second launcher started while the old design is still open may be
+    # preparing a new session. Never adopt it as part of the old one.
+    if fusion_starts:
+        earliest = min(fusion_starts)
+        helpers = [(identity, kind) for identity, kind in helpers
+                   if kind != 'launcher' or identity[1] <= earliest]
+    return Sample(servers[0] if len(servers) == 1 else None, bool(fusion_starts), busy,
+                  tuple(sorted(background)), frozenset(helpers))
 
 
 class Cycle:
     """Arm only after seeing Fusion, never just because a launcher returned."""
     def __init__(self):
         self.armed = None
+        self.helpers = frozenset()
         self.quiet = None
         self.state = 'waiting-for-fusion'
 
@@ -104,17 +158,19 @@ class Cycle:
             self.armed = self.quiet = None
         if current.fusion and current.server:
             self.armed = current.server
+            self.helpers = current.helpers
             self.quiet = None
             self.state = 'fusion-running'
         elif self.armed is None:
             if self.state not in ('cleaned', 'cleanup-failed'):
                 self.state = 'waiting-for-fusion'
-        elif current.busy:
+        elif current.busy or not current.helpers.issubset(self.helpers):
             self.quiet = None
             self.state = 'waiting-for-other-clients'
         else:
-            if self.quiet is None or self.quiet[0] != current.background:
-                self.quiet = current.background, now
+            idle = current.background, current.helpers
+            if self.quiet is None or self.quiet[0] != idle:
+                self.quiet = idle, now
             self.state = 'waiting-for-idle'
             return now - self.quiet[1] >= GRACE
         return False
