@@ -139,6 +139,18 @@ deployment folders. If several fallback versions exist, use
 Keep the vendor launcher as the target; directly running `Fusion360.exe` failed
 in the local test.
 
+**Click once and let Fusion finish starting.** If the desktop shows
+**Wait / Force Quit** during loading, choose **Wait** first. Cad Capsule
+recognizes repeat launches and checks that Fusion finishes initialization
+and answers a window message. If Fusion exits early, the default launcher
+can try once more after Wine shuts down. It never force quits a live
+application automatically.
+
+See [startup monitoring](docs/TROUBLESHOOTING.md#startup-monitoring) for
+the private startup history, retry conditions and confirmed restart option.
+The launcher uses `notify-send` for optional desktop updates and Zenity for
+restart confirmation. On Ubuntu these come from `libnotify-bin` and `zenity`.
+
 ## When Fusion will not close
 
 Try closing Fusion normally so you can save your work. If it hangs, run
@@ -166,7 +178,7 @@ After the last Fusion process exits, the helper waits for at least ten quiet
 seconds before ending the private Wine server and eligible background
 helpers, including leftovers from a crash. An unresponsive Fusion process
 still counts as running. The next launch starts Wine again. Closing a design
-tab leaves Fusion running. A quick relaunch cancels pending cleanup. To check the last
+tab leaves Fusion running. A quick relaunch waits for pending cleanup. To check the last
 shutdown, run `./capsule wine-cleanup status` again after closing Fusion.
 
 The Podman container, desktop helpers, installed software, sign-in data and
@@ -273,13 +285,14 @@ hangs; it does not fix a stalled operation.**
 
 State defaults to `~/.local/share/cad-capsule/`, outside the checkout:
 
-| Directory | Contents |
+| Path | Contents |
 | --- | --- |
 | `home/` | Wine prefix, installed application, browser profile, caches, account state |
 | `installers/` | Privately staged Windows installer, optional DXVK archive and optional session helper sources |
 | `projects/` | Files shared read-write at `/projects` in the container |
 | `snapshots/` | Offline copies of `home/` with image identity |
 | `runtime/` | Private session directories, removed when their container is stopped |
+| `startup.log`, `startup.log.1`, `startup.lock` | Recent launch milestones and the per-profile launch lock |
 | `tooling/` | Optional private Podman installation, NVIDIA device configuration and previous configuration backup |
 
 The filesystem containing `installers/` must support hard links. The launcher

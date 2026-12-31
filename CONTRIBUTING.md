@@ -24,6 +24,7 @@ license/authentication bypasses. Read [publication boundaries](docs/LEGAL.md).
 | `container/window_health.py` | Optional prefix/process-scoped X11 ping policy |
 | `container/window_overlays.py` | Optional Fusion dialog, Browser and native measurement fixes, staged at launch |
 | `container/wine_cleanup.py` | Optional private Wine shutdown after the last Fusion process exits |
+| `container/startup.py` | Startup milestones, process checks, native window probe and a bounded retry |
 | `container/scripting.py` | Fusion interpreter selection, private package tooling, script scaffolds and dependency locks |
 | `container/shell_folders.c` | Original Windows known-folder preflight, compiled during image build |
 | `container/materials.py` | Private material-cache CLI and temporary main-thread Fusion download add-in |
@@ -102,6 +103,13 @@ Keep these tested constraints explicit during refactoring:
   surface after repeated empty header checks and a matching native Qt
   tool window and owner. The launcher stages this script on the read-only
   installer mount so existing images can use it without a rebuild.
+- Serialize launch requests for one profile independently of sign-in callbacks.
+  Stage the supervisor and the matching Wine process scanner together. Read
+  only new startup log bytes and send only known events and transient process
+  identities to the host. A splash window or a launcher exit cannot prove
+  readiness. Never stop a live process on elapsed time or a failed probe.
+  Keep [startup recovery](docs/TROUBLESHOOTING.md#startup-monitoring)
+  separate from routine shutdown.
 - Arm Wine cleanup only after observing the installed Fusion process in this
   prefix. Preserve the grace period, server identity check, command lock and
   final process scan. Only recognize leftover Fusion helpers by their

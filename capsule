@@ -4,6 +4,7 @@
 import argparse
 import configparser
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -376,18 +377,25 @@ def up():
         ready = subprocess.run(["podman", "exec", current["Id"], "test", "-f", "/run/user/1000/ready"], capture_output=True)
         if ready.returncode == 0:
             ensure_host_browser(current)
-            return
+            return current
         time.sleep(0.2)
     raise ValueError("Container session did not become ready; inspect podman logs locally.")
 
 
-def session_helper(name, mode):
-    """Stage trusted session helpers on the existing read-only mount."""
-    source = ROOT / "container" / {"overlays": "window_overlays.py", "cleanup": "wine_cleanup.py"}[name]
+def stage_helper(name):
+    """Stage only reviewed helpers and verify any existing cached copy."""
+    source = ROOT / "container" / {"overlays": "window_overlays.py", "cleanup": "wine_cleanup.py",
+                                   "startup": "startup.py"}[name]
     script = stage_input(source, ".py")
     staged = state_root() / "installers" / Path(script).name
     if staged.is_symlink() or staged.read_bytes() != source.read_bytes():
         raise ValueError("The staged session helper differs from the project source.")
+    return script
+
+
+def session_helper(name, mode):
+    """Stage trusted session helpers on the existing read-only mount."""
+    script = stage_helper(name)
     flags = ["--detach"] if mode == "watch" else []
     output = None if mode == "status" else subprocess.DEVNULL
     engine("exec", *flags, NAME, "python3", "-I", script, mode, stdout=output)
@@ -425,19 +433,155 @@ def wine_cleanup(mode):
 
 
 def execute(*arguments, interactive=False, detached=False):
-    up()
     if arguments[:2] == ("capsule-runtime", "launch"):
-        marker = state_root() / "home/.local/state/cad-capsule/fusion-window-overlays"
-        if marker.is_file():
-            session_helper("overlays", "watch")
-        if cleanup_enabled():
-            session_helper("cleanup", "watch")
+        return launch(arguments[2:])
+    up()
     flags = ["exec"]
     if interactive:
         flags.append("-it")
     if detached:
         flags.append("--detach")
     engine(*flags, NAME, *wine_guard(), *arguments)
+
+
+# Keep the desktop and diagnostic protocol independent of application text.
+# In particular, never persist a window title, log line or sign-in URL.
+STARTUP_MESSAGES = {
+    "in-progress": "Fusion is already starting. Please wait.",
+    "already-running": "Fusion is already running. Switch to its existing window.",
+    "waiting-for-cleanup": "Waiting for the previous Wine session or another operation.",
+    "authenticating": "Fusion is signing in. Check your browser if prompted. Choose Wait if the desktop asks.",
+    "retrying": "Fusion exited during startup. Trying once more with fresh Wine.",
+    "busy": "Wine is still busy. No new launch was started. Check for an update or sign-in window.",
+    "early-exit": "Fusion exited before initialization.",
+    "exited": "Fusion exited during startup. No automatic restart was attempted.",
+    "launch-failed": "Fusion did not start. Check the installation and the launcher output.",
+    "session-changed": "The Fusion session changed. Monitoring stopped.",
+    "unconfirmed": "Startup could not be verified. Check Fusion and any sign-in windows.",
+    "responsive-unconfirmed": "Fusion responds but startup is unconfirmed. Check for a sign-in prompt.",
+    "monitor-failed": "The startup check stopped. Check Fusion before launching again.",
+    "kept-running": "No restart performed. Check Fusion or use the Force Quit shortcut.",
+}
+STARTUP_STATES = set(STARTUP_MESSAGES) | {
+    "requested", "starting", "process-started", "window-created", "initializing",
+    "finishing", "initialized", "stalled", "restart-confirmed", "ready", "closed", "waiting-to-retry",
+}
+
+
+def startup_event(state, notify=False):
+    """Retain a bounded, host-only timeline of known states across container exits."""
+    if state not in STARTUP_STATES:
+        raise ValueError("Unexpected startup state.")
+    stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    path = state_root() / "startup.log"
+    try:
+        if path.exists() and path.stat().st_size >= 65536:
+            path.replace(path.with_suffix(".log.1"))
+        with open(path, "a", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW, 0o600)) as stream:
+            stream.write(f"{stamp} {state}\n")
+    except OSError:
+        pass  # Losing optional diagnostics must not interrupt an ongoing launch.
+    message = STARTUP_MESSAGES.get(state, state)
+    print(f"Cad Capsule: {message}", flush=True)
+    if notify and shutil.which("notify-send"):
+        try:
+            subprocess.run(["notify-send", "--expire-time=8000", "Cad Capsule", message],
+                           timeout=3, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+class StartupError(ValueError):
+    """A reported terminal state with a desktop-safe explanation."""
+
+    def __init__(self, state):
+        self.state = state
+        super().__init__(STARTUP_MESSAGES[state])
+
+
+def supervise(current, arguments):
+    """Stream only recognized milestones from the helper pinned to this container."""
+    command = ("exec", current["Id"], "python3", "-I", stage_helper("startup"), stage_helper("cleanup"))
+    failures = {"responsive-unconfirmed", "unconfirmed", "busy", "launch-failed",
+                "early-exit", "session-changed", "exited"}
+    last = None
+    stalled = None
+    with subprocess.Popen(["podman", *command, "launch", *arguments], stdout=subprocess.PIPE,
+                          text=True, errors="replace") as monitor:
+        for line in monitor.stdout:
+            state = line.strip()
+            match = re.fullmatch(r"stalled ([0-9]+) ([0-9]+) ([0-9]+)", state)
+            if match:
+                state, stalled = "stalled", match.groups()
+            if state in STARTUP_STATES:
+                last = state
+                if state not in failures:
+                    startup_event(state, state in {"already-running", "authenticating",
+                                                   "waiting-for-cleanup", "retrying"})
+    if monitor.returncode:
+        raise StartupError("monitor-failed")
+    if last in {"ready", "already-running", "closed"}:
+        return None
+    if last == "stalled" and stalled:
+        return (*command, "recheck", *stalled)
+    raise StartupError(last if last in failures else "monitor-failed")
+
+
+def confirm_restart(current, recheck):
+    """Require consent, the same session and another native timeout before stopping."""
+    target = quit_target()
+    if not target or target[0]["Id"] != current["Id"] or not shutil.which("zenity"):
+        return False
+    answer = subprocess.run([
+        "zenity", "--question", "--default-cancel", "--timeout=60",
+        "--title=Fusion startup has stalled", "--ok-label=Force Quit and Restart",
+        "--cancel-label=Keep Waiting",
+        "--text=Fusion stopped making startup progress and its window isn't responding. "
+        "Check for a sign-in or other dialog first.\n\nRestarting discards unsaved changes "
+        "and stops all work inside this Cad Capsule, including updates and downloads.",
+    ])
+    if answer.returncode:
+        return False
+    result = engine(*recheck, capture_output=True, text=True, timeout=15)
+    if result.stdout.strip() != "still-stalled":
+        return False
+    latest = quit_target()
+    if not latest or latest[1] != target[1]:
+        return False
+    remove_session(latest[0], 3)
+    return True
+
+
+def launch(arguments):
+    """Serialize desktop requests without taking the lock needed by sign-in callbacks."""
+    root = prepare_state()
+    with (root / "startup.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            startup_event("in-progress", notify=True)
+            return
+        startup_event("requested")
+        try:
+            for restart in range(2):
+                current = up()
+                verify_home(current)
+                if (root / "home/.local/state/cad-capsule/fusion-window-overlays").is_file():
+                    session_helper("overlays", "watch")
+                if cleanup_enabled():
+                    session_helper("cleanup", "watch")
+                recheck = supervise(current, arguments)
+                if not recheck:
+                    return
+                if restart or not confirm_restart(current, recheck):
+                    raise StartupError("kept-running")
+                startup_event("restart-confirmed")
+        except StartupError as error:
+            startup_event(error.state, notify=True)
+            raise
+        except (OSError, ValueError, subprocess.SubprocessError):
+            startup_event("monitor-failed", notify=True)
+            raise
 
 
 def remove_session(current, seconds):
@@ -483,14 +627,18 @@ def quit_processes(listing, proc=Path("/proc")):
     return frozenset(servers), frozenset(clients)
 
 
+def verify_home(current):
+    if not any(m.get("Destination") == "/home/capsule" and
+               m.get("Source") == str(state_root() / "home") for m in current.get("Mounts", [])):
+        raise ValueError("Refusing to use a container with a different private home.")
+
+
 def quit_target():
     """Pin the private container, Wine and Fusion without calling the stuck app."""
     current = inspect()
     if not current or not current["State"]["Running"]:
         return None
-    if not any(m.get("Destination") == "/home/capsule" and
-               m.get("Source") == str(state_root() / "home") for m in current.get("Mounts", [])):
-        raise ValueError("Refusing to close a container with a different private home.")
+    verify_home(current)
     result = engine("top", current["Id"], "hpid", "comm", capture_output=True, text=True, timeout=5)
     servers, clients = quit_processes(result.stdout)
     return current, (current["Id"], current["State"].get("StartedAt"), servers, clients)
@@ -642,7 +790,7 @@ def main():
                 arguments.append("--new-design-bridge" if args.new_design_bridge else "--native-new-design")
             execute("capsule-runtime", "launch", *arguments)
         return 0
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         # Never print CalledProcessError: its command can contain an OAuth URL.
         print(str(error) if isinstance(error, ValueError) else "Command failed. Inspect local status; sensitive command arguments are omitted.", file=sys.stderr)
         return 1

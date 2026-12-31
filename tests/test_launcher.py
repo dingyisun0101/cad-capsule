@@ -68,7 +68,8 @@ class LauncherTests(unittest.TestCase):
 
     def test_launch_only_runs_overlay_helper_for_opted_in_profile(self):
         marker = launcher.state_root() / "home/.local/state/cad-capsule/fusion-window-overlays"
-        with patch.object(launcher, "up"), patch.object(launcher, "engine"), \
+        with patch.object(launcher, "up", return_value=self.force_target()), patch.object(launcher, "engine"), \
+                patch.object(launcher, "supervise", return_value=None), \
                 patch.object(launcher, "session_helper") as helper:
             launcher.execute("capsule-runtime", "launch")
             marker.parent.mkdir(parents=True)
@@ -106,18 +107,84 @@ class LauncherTests(unittest.TestCase):
         marker.parent.mkdir(parents=True)
         marker.touch()
         guard = ("flock", "--shared", "--close", "/run/user/1000/wine-activity.lock")
-        with patch.object(launcher, "up"), patch.object(launcher, "engine") as engine, \
+        with patch.object(launcher, "up", return_value=self.force_target()), patch.object(launcher, "engine") as engine, \
+                patch.object(launcher, "supervise", return_value=None) as supervise, \
                 patch.object(launcher, "session_helper") as helper, \
                 patch.object(launcher, "inspect", return_value=self.container(True)):
             launcher.execute("capsule-runtime", "launch", "--ui-scale", "2")
             helper.assert_called_once_with("cleanup", "watch")
-            engine.assert_called_with("exec", launcher.NAME, *guard, "capsule-runtime", "launch", "--ui-scale", "2")
+            supervise.assert_called_once_with(self.force_target(), ("--ui-scale", "2"))
             launcher.execute("capsule-runtime", "install", "/installers/test.exe")
             engine.assert_called_with("exec", launcher.NAME, *guard, "capsule-runtime", "install", "/installers/test.exe")
             uri = "adskidmgr:/login?code=EXAMPLE&state=a%26b%3D1;$(example)"
             launcher.host_callback(uri)
             engine.assert_called_with("exec", launcher.NAME, *guard, "capsule-runtime", "callback", uri, capture_output=True)
             helper.assert_called_once()
+
+    def test_duplicate_launch_never_enters_up_or_blocks_the_callback(self):
+        import fcntl
+        lock = launcher.prepare_state() / "startup.lock"
+        with lock.open("a") as other, patch.object(launcher, "up") as up, \
+                patch.object(launcher, "inspect", return_value=self.force_target()), \
+                patch.object(launcher, "engine") as engine, patch.object(launcher.shutil, "which", return_value=None):
+            fcntl.flock(other, fcntl.LOCK_EX)
+            launcher.launch(())
+            up.assert_not_called()
+            launcher.host_callback("adskidmgr:/login?code=EXAMPLE")
+            self.assertEqual(engine.call_args.args[-2], "callback")
+            self.assertIn("in-progress", (launcher.state_root() / "startup.log").read_text())
+
+    def test_startup_pins_container_keeps_arguments_and_omits_sensitive_output(self):
+        current = self.force_target()
+        with patch.object(launcher, "up", return_value=current), patch.object(launcher.subprocess, "Popen") as popen, \
+                patch.object(launcher.shutil, "which", return_value=None):
+            result = popen.return_value.__enter__.return_value
+            result.returncode = 0
+            result.stdout = iter(["starting\n", "private URL and document title\n", "initialized\n", "ready\n"])
+            launcher.launch(("--ui-scale", "2"))
+            command = popen.call_args.args[0]
+            self.assertEqual(command[:5], ["podman", "exec", current["Id"], "python3", "-I"])
+            self.assertEqual(command[-3:], ["launch", "--ui-scale", "2"])
+            for name, path in zip(("startup", "wine_cleanup"), command[5:7]):
+                staged = launcher.state_root() / "installers" / Path(path).name
+                self.assertEqual(staged.read_bytes(), (ROOT / "container" / (name + ".py")).read_bytes())
+            log = launcher.state_root() / "startup.log"
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+            self.assertEqual([l.split()[1] for l in log.read_text().splitlines()],
+                             ["requested", "starting", "initialized", "ready"])
+
+    def test_stalled_restart_rechecks_identity_and_window_after_consent(self):
+        current = self.force_target()
+        same = current, ("same",)
+        replacement = current, ("different",)
+        for answer, response, after, expected in [
+                (1, "still-stalled", same, False), (5, "still-stalled", same, False),
+                (0, "", same, False), (0, "still-stalled", replacement, False),
+                (0, "still-stalled", same, True)]:
+            with self.subTest(answer=answer, response=response, after=after), \
+                    patch.object(launcher, "quit_target", side_effect=[same, after]), \
+                    patch.object(launcher.shutil, "which", return_value="/fixture/zenity"), \
+                    patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], answer)) as ui, \
+                    patch.object(launcher, "engine", return_value=subprocess.CompletedProcess([], 0, stdout=response)) as probe, \
+                    patch.object(launcher, "remove_session") as remove:
+                self.assertIs(launcher.confirm_restart(current, ("exec", "fixture")), expected)
+                self.assertIn("--default-cancel", ui.call_args.args[0])
+                self.assertEqual(probe.called, answer == 0)
+                if expected:
+                    remove.assert_called_once_with(current, 3)
+                else:
+                    remove.assert_not_called()
+
+    def test_only_one_confirmed_restart_and_no_automatic_repeat_of_prompt(self):
+        with patch.object(launcher, "up", return_value=self.force_target()) as up, \
+                patch.object(launcher, "supervise", return_value=("recheck",)) as launch, \
+                patch.object(launcher, "confirm_restart", return_value=True) as consent, \
+                patch.object(launcher.shutil, "which", return_value=None):
+            with self.assertRaises(launcher.StartupError):
+                launcher.launch(("--ui-scale", "2"))
+            self.assertEqual(up.call_count, 2)
+            self.assertEqual(launch.call_args_list[0], launch.call_args_list[1])
+            consent.assert_called_once()
 
     def test_changed_staged_overlay_helper_is_never_run(self):
         with patch.object(launcher, "engine") as engine:

@@ -233,6 +233,28 @@ and preserved the test file on its host mount. The live container retained
 its original ID and running state. A real Fusion force quit and automatic
 cleanup after a new crash with surviving helpers remain unverified.
 
+### Supervised startup
+
+On one PC, 24 recorded startup completions ranged from 24 to 112 seconds,
+with a median near 28 seconds. Authentication took about 93 seconds on the
+slowest start. One reported failure reached the startup completion marker
+before the user stopped the container. Another ended about 17 seconds
+into startup. These records cannot establish why the windows stopped
+responding.
+
+With supervision enabled, a desktop-wrapper launch at 200% reached
+`ready` in 37 seconds. Fusion reached Home, its native window responded,
+and the user reported no desktop warning. A second request during startup
+reported `in-progress`. A later request reported `already-running`.
+Both left the same session in place. No design was opened for this check.
+Fusion later logged a normal close and the Wine monitor reported `cleaned`.
+
+Fixtures cover slow authentication, an early exit followed by recovery,
+retry exhaustion, a normal close, a changing session, incomplete logs,
+unresponsive windows and restart confirmation. No real crash was induced
+and no live session was forcibly restarted. A successful launch cannot
+establish that the intermittent warning or hang is gone.
+
 ## NVIDIA driver update and reboot recovery
 
 After a reboot, the private Podman CDI file still pointed to NVIDIA

@@ -85,7 +85,7 @@ def role(command):
 @dataclass(frozen=True)
 class Sample:
     server: tuple | None
-    fusion: bool
+    applications: tuple  # (PID, start ticks) for each deployed Fusion process
     busy: bool
     background: tuple = ()
     helpers: frozenset = frozenset()
@@ -94,7 +94,7 @@ class Sample:
 def sample(prefix, proc=Path('/proc')):
     """Identify this server generation and its Wine clients without logging arguments."""
     servers, background = [], []
-    fusion_starts, helpers = [], []
+    applications, helpers = [], []
     busy = False
     expected = os.fsencode('WINEPREFIX=' + str(prefix))
     for process in proc.iterdir():
@@ -120,7 +120,7 @@ def sample(prefix, proc=Path('/proc')):
             command = (process / 'cmdline').read_bytes().rstrip(b'\0').decode().split('\0')
             kind = role(command)
             if kind == 'fusion':
-                fusion_starts.append(identity[1])
+                applications.append(identity)
             elif kind in ('launcher', 'helper'):
                 helpers.append((identity, kind))
             elif kind == 'busy':
@@ -136,12 +136,12 @@ def sample(prefix, proc=Path('/proc')):
             busy = True
     # A second launcher started while the old design is still open may be
     # preparing a new session. Never adopt it as part of the old one.
-    if fusion_starts:
-        earliest = min(fusion_starts)
+    if applications:
+        earliest = min(start for _, start in applications)
         helpers = [(identity, kind) for identity, kind in helpers
                    if kind != 'launcher' or identity[1] <= earliest]
-    return Sample(servers[0] if len(servers) == 1 else None, bool(fusion_starts), busy,
-                  tuple(sorted(background)), frozenset(helpers))
+    return Sample(servers[0] if len(servers) == 1 else None, tuple(sorted(applications)),
+                  busy or len(servers) > 1, tuple(sorted(background)), frozenset(helpers))
 
 
 class Cycle:
@@ -156,7 +156,7 @@ class Cycle:
         """Return true only after a continuous quiet interval on the same server."""
         if current.server != self.armed:
             self.armed = self.quiet = None
-        if current.fusion and current.server:
+        if current.applications and current.server:
             self.armed = current.server
             self.helpers = current.helpers
             self.quiet = None

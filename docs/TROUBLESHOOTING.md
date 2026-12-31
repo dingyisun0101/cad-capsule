@@ -35,6 +35,56 @@ DPI, the add-in startup setting, or the container image need a fresh session.
 In a private Podman installation, substitute the same launcher used by the
 desktop shortcut for `./capsule` throughout these instructions.
 
+## Startup monitoring
+
+Launch Fusion once from the desktop or with `./capsule launch` and your
+usual options. If GNOME shows **Wait / Force Quit** while Fusion is
+loading, choose **Wait**. Check your browser for a sign-in request.
+A second click during launch leaves the first request in charge. If Fusion
+is already running, switch to its existing window.
+
+To see progress, run the following on the host. For a custom profile,
+substitute its state directory.
+
+```sh
+tail -n 20 ~/.local/share/cad-capsule/startup.log
+```
+
+The host records UTC times and fixed milestone names. It keeps one previous
+file at rotation, around 64 KiB per file. The timeline omits account data,
+window titles, command arguments and raw Fusion logs.
+
+| Last event | What to do |
+| --- | --- |
+| `waiting-for-cleanup` | Allow up to 35 seconds for ongoing Wine work to finish. Only the [cleanup monitor](#automatic-wine-cleanup) can automatically end an idle Wine session. |
+| `busy` | Check for an installer, update, surviving helper or open shell. Run `./capsule wine-cleanup status`. If cleanup remains blocked, save work before restarting the container. |
+| `authenticating`, `initializing`, `finishing` | Allow sign-in and initialization to finish. The first window can be a splash screen. |
+| `ready` | This launch logged startup completion, and an enabled, visible Fusion window answered a Windows message. |
+| `waiting-to-retry`, `retrying` | Fusion exited early. The supervisor waits for the old Wine server and clients to leave before one more attempt with the same options. |
+| `stalled` | Check for a dialog or ongoing work before deciding whether to restart. |
+| `unconfirmed`, `responsive-unconfirmed`, `monitor-failed` | Check the window directly. A missing milestone, unavailable probe or a stopped container can prevent verification. |
+| `launch-failed`, `early-exit`, `exited` | See [launcher troubleshooting](#startup-fails-or-no-launcher-is-found). |
+
+Automatic retry requires a previously observed Fusion process to exit
+before the end of its startup timer, a returned launcher and two quiet
+seconds with no Wine server or clients. Seeing a close event, a replacement
+process or an explicit `--launcher` override prevents automatic replay.
+If [automatic cleanup](#automatic-wine-cleanup) is off and Wine stays
+alive, the supervisor leaves it alone. A stopped container stays stopped.
+
+After two minutes without a new milestone, repeated native window timeouts
+can trigger a **Force Quit and Restart** prompt. **Keep Waiting** is the
+default. Dismissing the prompt or letting it expire after 60 seconds leaves
+the session running. Confirming can **discard unsaved work and interrupt
+updates and downloads**. The launcher checks the same session and tests
+the same window again before proceeding. Each request can offer one
+confirmed restart. Without Zenity, the launcher leaves Fusion running.
+
+Monitoring ends after at most five minutes of observation per attempt plus
+any in-flight check. The launcher does not monitor editing sessions. If
+Fusion becomes unresponsive after startup, see [Force quit a stuck
+session](#force-quit-a-stuck-session).
+
 ## Restart the full Wine session
 
 Fusion occasionally needs a **full Wine restart** to recover from a blank

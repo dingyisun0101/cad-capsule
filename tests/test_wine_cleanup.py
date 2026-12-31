@@ -12,8 +12,8 @@ from container import wine_cleanup as wc
 
 
 SERVER = (20, 123)
-FUSION = wc.Sample(SERVER, True, False)
-IDLE = wc.Sample(SERVER, False, False)
+FUSION = wc.Sample(SERVER, ((23, 123),), False)
+IDLE = wc.Sample(SERVER, (), False)
 APP = r'C:\users\capsule\AppData\Local\Autodesk\webdeploy\production\fixture\Fusion360.exe'
 DEPLOY = APP.rsplit('\\', 1)[0] + '\\'
 EDGE = r'C:\Program Files (x86)\Microsoft\EdgeWebView\Application\1.2.3.4\msedgewebview2.exe'
@@ -125,8 +125,8 @@ class CleanupTests(unittest.TestCase):
         app.rename(self.root / 'exited')
         self.assertFalse(self.cycle.observe(wc.sample(self.prefix, self.proc), 2))
         self.assertEqual(self.cycle.state, 'waiting-for-other-clients')
-        first = wc.Sample(SERVER, True, False, helpers=frozenset({((23, 100), 'helper')}))
-        changed = wc.Sample(SERVER, False, False, helpers=frozenset({((23, 101), 'helper')}))
+        first = wc.Sample(SERVER, ((23, 123),), False, helpers=frozenset({((23, 100), 'helper')}))
+        changed = wc.Sample(SERVER, (), False, helpers=frozenset({((23, 101), 'helper')}))
         self.cycle.observe(first, 3)
         self.cycle.observe(changed, 4)
         self.assertFalse(self.cycle.observe(changed, 100))
@@ -141,7 +141,7 @@ class CleanupTests(unittest.TestCase):
         self.assertIsNone(wc.sample(self.prefix, self.proc).server)
 
     def test_launcher_only_never_arms_or_terminates_server(self):
-        self.assertFalse(self.cycle.observe(wc.Sample(SERVER, False, True), 0))
+        self.assertFalse(self.cycle.observe(wc.Sample(SERVER, (), True), 0))
         self.assertFalse(self.cycle.observe(IDLE, 1000))
         self.assertFalse(self.cycle.observe(IDLE, 2000))
 
@@ -149,8 +149,8 @@ class CleanupTests(unittest.TestCase):
         # Include the final rescan under the command lock for each exit.
         samples = []
         for server in (SERVER, (50, 321)):
-            samples.append(wc.Sample(server, True, False))
-            samples.extend([wc.Sample(server, False, False)] * 3)
+            samples.append(wc.Sample(server, ((23, 123),), False))
+            samples.extend([wc.Sample(server, (), False)] * 3)
         states = []
 
         def tick(_seconds):
@@ -174,7 +174,7 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse((self.root / 'wine-cleanup.status').exists())
 
     def test_relaunch_and_busy_client_restart_the_full_grace_period(self):
-        for event in (FUSION, wc.Sample(SERVER, False, True), wc.Sample(SERVER, False, False, ((1, 2),))):
+        for event in (FUSION, wc.Sample(SERVER, (), True), wc.Sample(SERVER, (), False, ((1, 2),))):
             with self.subTest(event=event):
                 cycle = wc.Cycle()
                 for current, t in ((FUSION, 0), (IDLE, 1), (event, 9), (IDLE, 10), (IDLE, 19)):
@@ -185,7 +185,7 @@ class CleanupTests(unittest.TestCase):
         for server in (None, (20, 124), (30, 123)):
             self.cycle.observe(FUSION, 0)
             self.cycle.observe(IDLE, 1)
-            self.assertFalse(self.cycle.observe(wc.Sample(server, False, False), 25))
+            self.assertFalse(self.cycle.observe(wc.Sample(server, (), False), 25))
             self.assertFalse(self.cycle.observe(IDLE, 100))
 
     def test_inflight_command_prevents_shutdown_and_resets_grace(self):
