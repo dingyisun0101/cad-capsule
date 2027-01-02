@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Follow one Fusion launch in the private prefix. Never stop Wine or an app."""
+"""Supervise one Fusion launch in the private prefix. Never stop Wine or an app."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,10 @@ MARKERS = (
     rb'startupTimer [\d.]+ END\.',
     rb'StartupCompleteTask [\d.]+ END\.',
 )
+PROC = Path('/proc')
+# Start only the known server protocol. Never forward arguments from the file.
+SSO_PROCESS = 'Autodesk.IDSDK.DefaultProcess-v2'
+SSO_SERVER = 'Autodesk.IDSDK.DefaultServer-v2'
 
 
 class Milestones:
@@ -120,6 +125,19 @@ def main_window(display, pid):
     return None
 
 
+def deployment_for(prefix, identity):
+    """Use the running Fusion build, even if another version is installed."""
+    raw = (PROC / str(identity[0]) / 'cmdline').read_bytes().split(b'\0', 1)[0]
+    app = raw.decode().replace('\\', '/')
+    if not re.fullmatch(r'c:/users/[^/]+/appdata/local/autodesk/webdeploy/production/[^/]+/fusion360\.exe',
+                        app.casefold()) or '..' in app.split('/'):
+        raise ValueError('Unknown Fusion deployment')
+    path = prefix.resolve() / 'drive_c' / app[3:]
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError('Unexpected Fusion path')
+    return path.parent
+
+
 def response(prefix, sample, identity, xid, gate):
     """Do not start a diagnostic Wine client after shutdown or across a relaunch."""
     try:
@@ -127,11 +145,7 @@ def response(prefix, sample, identity, xid, gate):
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             if sample(prefix).applications != (identity,):
                 return 'unknown'
-            raw = Path('/proc', str(identity[0]), 'cmdline').read_bytes().split(b'\0', 1)[0]
-            app = raw.decode().replace('\\', '/')
-            if not app.lower().startswith('c:/'):
-                return 'unknown'
-            deployment = (prefix / 'drive_c' / app[3:]).parent
+            deployment = deployment_for(prefix, identity)
             python = (deployment / 'Python/python.exe').resolve(strict=True)
             if not python.is_relative_to(prefix.resolve()):
                 return 'unknown'
@@ -212,10 +226,41 @@ class Startup:
                 waiting = True
             time.sleep(1)
 
-    def watch(self, child, log):
+    def start_identity(self, current, log):
+        """Give the installed SSO server time to initialize before Fusion requests it."""
+        if current.identity_running or not current.server or log.phase or log.closed:
+            return None
+        try:
+            app, = current.applications
+            deployment = deployment_for(self.prefix, app)
+            helper = deployment / 'Autodesk Identity Manager/AdskIdentityManager.exe'
+            config = helper.with_suffix('.config')
+            if any(not p.is_file() or p.resolve() != p for p in (helper, config)):
+                return None
+            sso = json.loads(config.read_text(encoding='utf-8-sig'))['ssoServer']
+            if sso['processName'] != SSO_PROCESS or sso['serverName'] != SSO_SERVER:
+                return None
+            program = 'C:\\' + str(helper.relative_to(self.prefix.resolve() / 'drive_c')).replace('/', '\\')
+            with self.gate.open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                log.update()
+                latest = self.sample(self.prefix)
+                if (log.phase or log.closed or latest.server != current.server or latest.applications != (app,)
+                        or latest.identity_running):
+                    return None
+                return subprocess.Popen(
+                    ['wine', program, '--process_name', SSO_PROCESS, '--server_name', SSO_SERVER],
+                    cwd=helper.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL)
+        except (OSError, ValueError, KeyError, TypeError):
+            # Unknown builds and unavailable helpers use Fusion's own startup.
+            return None
+
+    def watch(self, child, log, *, early_identity=False):
         """Only an observed early exit can qualify for another attempt."""
         start = progress = time.monotonic()
         identity = None
+        manager = None
         phase = 0
         shown = False
         last_window = None
@@ -224,6 +269,18 @@ class Startup:
         while True:
             now = time.monotonic()
             current = self.sample(self.prefix)
+            if len(current.applications) > 1:
+                # A short-lived child can briefly share Fusion's command line.
+                # Continue only if the original is again alone on the same server.
+                if identity not in current.applications or not current.server:
+                    return 'session-changed'
+                time.sleep(0.3)
+                latest = self.sample(self.prefix)
+                if latest.server != current.server or latest.applications != (identity,):
+                    return 'session-changed'
+                current = latest
+            if manager is not None and manager.poll() is not None:
+                manager = None
             log.update()
             status = child.poll()
             if log.closed:
@@ -231,13 +288,17 @@ class Startup:
             if log.phase > phase:
                 phase, progress, timeouts = log.phase, now, 0
                 announce(PHASES[phase])
-            if len(current.applications) > 1:
-                return 'session-changed'
             if current.applications:
                 active, = current.applications
                 if identity is None:
                     identity, progress = active, now
                     announce('process-started')
+                    # Wine initialization can take time. Anchor this single
+                    # attempt to the app's appearance, not launcher dispatch.
+                    if early_identity:
+                        manager = self.start_identity(current, log)
+                        if manager is not None:
+                            announce('identity-dispatched')
                 elif identity != active:
                     return 'session-changed'
                 xid = main_window(self.display, active[0])
@@ -267,12 +328,13 @@ class Startup:
 
     def launch(self, arguments):
         previous = None
+        early_identity = '--webview-wine' in arguments and '--launcher' not in arguments
         for attempt in range(2):
             pending = self.dispatch(arguments, previous)
             if isinstance(pending, str):
                 return pending
             child, previous = pending
-            outcome = self.watch(child, previous)
+            outcome = self.watch(child, previous, early_identity=early_identity)
             if outcome != 'early-exit' or attempt or '--launcher' in arguments:
                 return outcome
             announce('waiting-to-retry')

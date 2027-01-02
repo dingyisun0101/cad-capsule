@@ -59,10 +59,12 @@ window titles, command arguments and raw Fusion logs.
 | `gpu-setup-failed` | Podman could not attach the NVIDIA GPU before Wine started. Check [GPU devices and driver paths](#nvidia-driver-updates). |
 | `waiting-for-cleanup` | Allow up to 35 seconds for ongoing Wine work to finish. Only the [cleanup monitor](#automatic-wine-cleanup) can automatically end an idle Wine session. |
 | `busy` | Check for an installer, update, surviving helper or open shell. Run `./capsule wine-cleanup status`. If cleanup remains blocked, save work before restarting the container. |
+| `identity-dispatched` | The launcher started Autodesk Identity Manager early. Allow time for Fusion to connect and sign in. |
 | `authenticating`, `initializing`, `finishing` | Allow sign-in and initialization to finish. The first window can be a splash screen. |
 | `ready` | This launch logged startup completion, and an enabled, visible Fusion window answered a Windows message. |
 | `waiting-to-retry`, `retrying` | Fusion exited early. The supervisor waits for the old Wine server and clients to leave before one more attempt with the same options. |
 | `stalled` | Check for a dialog or ongoing work before deciding whether to restart. |
+| `session-changed` | Check for another Fusion window. Monitoring stopped because it could no longer identify the original session unambiguously. |
 | `unconfirmed`, `responsive-unconfirmed`, `monitor-failed` | Check the window directly. A missing milestone, unavailable probe or a stopped container can prevent verification. |
 | `launch-failed`, `early-exit`, `exited` | See [launcher troubleshooting](#startup-fails-or-no-launcher-is-found). |
 
@@ -260,6 +262,20 @@ projects, and old tooling are preserved. See [Python setup](PYTHON.md).
 For library caching after an update, use [the material procedure](MATERIALS.md).
 The known-folder repair addresses this specific shortcut failure; diagnose a
 different updater failure from its private log before retrying.
+
+## Fusion mentions a firewall before sign-in
+
+Check the latest private Fusion log for `IDSDK_E_SERVER_PROCESS_NOT_READY`
+during `idsdk_set_product_config`. This means Fusion timed out waiting for
+its local sign-in service. The warning alone does not establish a firewall
+block. Leave firewall protection enabled.
+
+With `--webview-wine` and the default launcher, Cad Capsule tries to start
+the installed Identity Manager as soon as Fusion appears. It skips this
+step if a manager is already running, authentication has begun, or the
+installed configuration is unfamiliar. The `identity-dispatched` event
+records the attempt. Look for `ready` to confirm startup completed.
+If Chrome opened but the return link failed, follow the steps below.
 
 ## Chrome says “No Apps Available” or does not return to Fusion
 

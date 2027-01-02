@@ -24,7 +24,7 @@ license/authentication bypasses. Read [publication boundaries](docs/LEGAL.md).
 | `container/window_health.py` | Optional prefix/process-scoped X11 ping policy |
 | `container/window_overlays.py` | Optional Fusion dialog, Browser and native measurement fixes, staged at launch |
 | `container/wine_cleanup.py` | Optional private Wine shutdown after the last Fusion process exits |
-| `container/startup.py` | Startup milestones, process checks, native window probe and a bounded retry |
+| `container/startup.py` | Sign-in service startup, milestones, process checks, native window probe and a bounded retry |
 | `container/scripting.py` | Fusion interpreter selection, private package tooling, script scaffolds and dependency locks |
 | `container/shell_folders.c` | Original Windows known-folder preflight, compiled during image build |
 | `container/materials.py` | Private material-cache CLI and temporary main-thread Fusion download add-in |
@@ -110,6 +110,9 @@ Keep these tested constraints explicit during refactoring:
   readiness. Never stop a live process on elapsed time or a failed probe.
   Keep [startup recovery](docs/TROUBLESHOOTING.md#startup-monitoring)
   separate from routine shutdown.
+- Start Identity Manager early only for the running Fusion deployment and a
+  known server configuration. Check for existing instances and callbacks
+  again under the activity lock. A dispatch alone cannot prove sign-in.
 - Arm Wine cleanup only after observing the installed Fusion process in this
   prefix. Preserve the grace period, server identity check, command lock and
   final process scan. Only recognize leftover Fusion helpers by their

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Synthetic startup paths. Never run Wine, the vendor app or a host dialog."""
 import fcntl
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,6 +25,7 @@ class StartupTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.proc = self.enterContext(patch.object(st, 'PROC', self.root / 'proc'))
         self.now = 0
         self.sample = Mock(return_value=EMPTY)
         self.monitor = st.Startup(self.root, self.root, self.sample, None)
@@ -44,6 +46,120 @@ class StartupTests(unittest.TestCase):
     def sleep(self, delay):
         self.now += delay
         self.assertLess(self.now, 800, 'unbounded monitor')
+
+    def install_identity(self):
+        build = self.local / 'webdeploy/production/build'
+        helper = build / 'Autodesk Identity Manager/AdskIdentityManager.exe'
+        helper.parent.mkdir(parents=True)
+        helper.touch()
+        app = build / 'Fusion360.exe'
+        app.touch()
+        cmd = self.proc / '23/cmdline'
+        cmd.parent.mkdir(parents=True)
+        cmd.write_bytes(b'C:\\' + str(app.relative_to(self.root / 'drive_c')).replace('/', '\\').encode() + b'\0')
+        helper.with_suffix('.config').write_text(json.dumps({'ssoServer': {
+            'processName': st.SSO_PROCESS, 'serverName': st.SSO_SERVER}}), encoding='utf-8-sig')
+        return helper
+
+    def test_early_manager_uses_only_running_build_once_before_authentication(self):
+        helper = self.install_identity()
+
+        def progress(prefix):
+            # The launcher can take time to prepare Wine on a cold start.
+            if self.now < 12:
+                return EMPTY
+            if self.now == 14:
+                self.second.write_bytes(DONE)
+            return FUSION
+        self.sample.side_effect = progress
+        self.assertEqual(self.monitor.launch(['--webview-wine']), 'ready')
+        self.assertEqual(self.popen.call_count, 2)
+        self.popen.assert_called_with(
+            ['wine', r'C:\users\fixture\AppData\Local\Autodesk\webdeploy\production\build'
+             r'\Autodesk Identity Manager\AdskIdentityManager.exe',
+             '--process_name', 'Autodesk.IDSDK.DefaultProcess-v2',
+             '--server_name', 'Autodesk.IDSDK.DefaultServer-v2'],
+            cwd=helper.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
+        self.events.assert_any_call('identity-dispatched')
+
+    def test_skip_manager_on_activity_change_or_existing_instance(self):
+        self.install_identity()
+        log = st.Milestones(self.root)
+        running = Sample(SERVER, FUSION.applications, False, identity_running=True)
+        self.assertIsNone(self.monitor.start_identity(running, log))
+        self.sample.assert_not_called()
+        for state in (running, EMPTY, Sample(SERVER, ((23, 999),), False),
+                      Sample((20, 101), FUSION.applications, False)):
+            self.sample.return_value = state
+            self.assertIsNone(self.monitor.start_identity(FUSION, log))
+        with self.monitor.gate.open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.sample.return_value = FUSION
+            self.assertIsNone(self.monitor.start_identity(FUSION, log))
+        self.popen.assert_not_called()
+
+    def test_activity_while_checking_configuration_cancels_dispatch(self):
+        self.install_identity()
+        self.sample.return_value = FUSION
+        for line in (b'PERF: ***authenticateStartup START.\n', b'beginShutdown\n'):
+            log = st.Milestones(self.root)
+            with self.first.open('ab') as stream:
+                stream.write(line)
+            self.assertIsNone(self.monitor.start_identity(FUSION, log))
+        self.popen.assert_not_called()
+
+    def test_unknown_config_and_redirected_executable_leave_startup_to_fusion(self):
+        helper = self.install_identity()
+        log = st.Milestones(self.root)
+        self.sample.return_value = FUSION
+        config = helper.with_suffix('.config')
+        valid = config.read_bytes()
+        for data in ('invalid', '{}', '{"ssoServer":{"processName":"other","serverName":"unknown"}}'):
+            config.write_text(data)
+            self.assertIsNone(self.monitor.start_identity(FUSION, log))
+        config.write_bytes(valid)
+        helper.rename(self.root / 'outside')
+        helper.symlink_to(self.root / 'outside')
+        self.assertIsNone(self.monitor.start_identity(FUSION, log))
+        self.popen.assert_not_called()
+
+    def test_launcher_override_or_authentication_in_progress_skips_manager(self):
+        self.install_identity()
+        for args, line in [(['--webview-wine', '--launcher', 'custom.exe'], b''),
+                           (['--webview-wine'], b'PERF: ***authenticateStartup START.\n'),
+                           ([], b'')]:
+            self.now = 0
+            self.popen.reset_mock()
+            self.first.unlink(missing_ok=True)
+            self.second.unlink(missing_ok=True)
+            def progress(prefix):
+                if not self.popen.called:
+                    return EMPTY
+                self.first.write_bytes(line)
+                if self.now:
+                    self.second.write_bytes(DONE)
+                return FUSION
+            self.sample.side_effect = progress
+            self.assertEqual(self.monitor.launch(args), 'ready')
+            self.popen.assert_called_once()
+
+    def test_brief_extra_process_must_leave_only_original_alive(self):
+        both = Sample(SERVER, ((23, 104), (24, 107)), False)
+        for last in [both, EMPTY, Sample(SERVER, ((24, 107),), False),
+                     Sample((20, 110), FUSION.applications, False)]:
+            self.sample.side_effect = [EMPTY, FUSION, both, last]
+            self.assertEqual(self.monitor.launch([]), 'session-changed')
+        self.assertEqual(self.popen.call_count, 4)
+        self.sample.side_effect = [EMPTY, FUSION, both, FUSION, FUSION]
+        def complete(display, pid):
+            if self.window.call_count == 2:
+                self.second.write_bytes(DONE)
+            return 88
+        self.window.reset_mock()
+        self.window.side_effect = complete
+        self.assertEqual(self.monitor.launch([]), 'ready')
+        self.response.assert_called_once()
 
     def test_ignores_old_launches_and_reads_new_log_across_rotation_and_split_line(self):
         self.first.write_bytes(DONE)

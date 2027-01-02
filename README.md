@@ -141,6 +141,12 @@ deployment folders. If several fallback versions exist, use
 Keep the vendor launcher as the target; directly running `Fusion360.exe` failed
 in the local test.
 
+With `--webview-wine` and the default launcher, Cad Capsule starts the
+installed Autodesk Identity Manager early when it recognizes the configuration.
+This gives the sign-in service time to start before Fusion connects. See
+[sign-in timing](docs/TROUBLESHOOTING.md#fusion-mentions-a-firewall-before-sign-in)
+if Fusion reports a firewall error.
+
 **Click once and let Fusion finish starting.** If the desktop shows
 **Wait / Force Quit** during loading, choose **Wait** first. Cad Capsule
 recognizes repeat launches and checks that Fusion finishes initialization

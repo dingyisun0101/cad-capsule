@@ -467,7 +467,7 @@ STARTUP_MESSAGES = {
     "kept-running": "No restart performed. Check Fusion or use the Force Quit shortcut.",
 }
 STARTUP_STATES = set(STARTUP_MESSAGES) | {
-    "requested", "starting", "process-started", "window-created", "initializing",
+    "requested", "starting", "process-started", "identity-dispatched", "window-created", "initializing",
     "finishing", "initialized", "stalled", "restart-confirmed", "ready", "closed", "waiting-to-retry",
 }
 

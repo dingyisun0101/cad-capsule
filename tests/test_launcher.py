@@ -140,7 +140,8 @@ class LauncherTests(unittest.TestCase):
                 patch.object(launcher.shutil, "which", return_value=None):
             result = popen.return_value.__enter__.return_value
             result.returncode = 0
-            result.stdout = iter(["starting\n", "private URL and document title\n", "initialized\n", "ready\n"])
+            result.stdout = iter(["starting\n", "identity-dispatched\n", "private URL and document title\n",
+                                  "initialized\n", "ready\n"])
             launcher.launch(("--ui-scale", "2"))
             command = popen.call_args.args[0]
             self.assertEqual(command[:5], ["podman", "exec", current["Id"], "python3", "-I"])
@@ -151,7 +152,7 @@ class LauncherTests(unittest.TestCase):
             log = launcher.state_root() / "startup.log"
             self.assertEqual(log.stat().st_mode & 0o777, 0o600)
             self.assertEqual([l.split()[1] for l in log.read_text().splitlines()],
-                             ["requested", "starting", "initialized", "ready"])
+                             ["requested", "starting", "identity-dispatched", "initialized", "ready"])
 
     def test_stalled_restart_rechecks_identity_and_window_after_consent(self):
         current = self.force_target()

@@ -89,13 +89,14 @@ class Sample:
     busy: bool
     background: tuple = ()
     helpers: frozenset = frozenset()
+    identity_running: bool = False
 
 
 def sample(prefix, proc=Path('/proc')):
     """Identify this server generation and its Wine clients without logging arguments."""
     servers, background = [], []
     applications, helpers = [], []
-    busy = False
+    busy = identity_running = False
     expected = os.fsencode('WINEPREFIX=' + str(prefix))
     for process in proc.iterdir():
         if not process.name.isdigit():
@@ -118,6 +119,10 @@ def sample(prefix, proc=Path('/proc')):
                 servers.append(identity)
                 continue
             command = (process / 'cmdline').read_bytes().rstrip(b'\0').decode().split('\0')
+            # A callback also precludes starting another manager. It still
+            # counts as busy for cleanup unless role() recognizes the server.
+            if command[0].replace('\\', '/').rsplit('/', 1)[-1].casefold() == 'adskidentitymanager.exe':
+                identity_running = True
             kind = role(command)
             if kind == 'fusion':
                 applications.append(identity)
@@ -141,7 +146,8 @@ def sample(prefix, proc=Path('/proc')):
         helpers = [(identity, kind) for identity, kind in helpers
                    if kind != 'launcher' or identity[1] <= earliest]
     return Sample(servers[0] if len(servers) == 1 else None, tuple(sorted(applications)),
-                  busy or len(servers) > 1, tuple(sorted(background)), frozenset(helpers))
+                  busy or len(servers) > 1, tuple(sorted(background)), frozenset(helpers),
+                  identity_running)
 
 
 class Cycle:

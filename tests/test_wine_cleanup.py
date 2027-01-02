@@ -73,6 +73,20 @@ class CleanupTests(unittest.TestCase):
         self.process(25, [r'C:\tmp\streamer.exe'])
         self.assertTrue(wc.sample(self.prefix, self.proc).busy)
 
+    def test_identity_detection_includes_callbacks_but_cleanup_protects_them(self):
+        identity = DEPLOY + r'Autodesk Identity Manager\AdskIdentityManager.exe'
+        self.process(21, [identity], prefix=self.root / 'other')
+        self.assertFalse(wc.sample(self.prefix, self.proc).identity_running)
+        self.process(22, [identity, '--process_name', 'product', '--server_name', 'server'])
+        server = wc.sample(self.prefix, self.proc)
+        self.assertTrue(server.identity_running)
+        self.assertFalse(server.busy)
+        (self.proc / '22').rename(self.root / 'exited')
+        self.process(23, [identity, 'callback'])
+        callback = wc.sample(self.prefix, self.proc)
+        self.assertTrue(callback.identity_running)
+        self.assertTrue(callback.busy)
+
     def test_recognizes_only_expected_helper_invocations(self):
         identity = DEPLOY + r'Autodesk Identity Manager\AdskIdentityManager.exe'
         node = DEPLOY + r'NODEJS\node.exe'

@@ -2,7 +2,7 @@
 
 [Setup](../README.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
-These local observations from November and December 2026 cover one PC
+These local observations from November 2026 through January 2027 cover one PC
 and the scope of the public automated checks. Other Wine installations
 may behave differently. Private installers, payloads, logs,
 screenshots, account data, and test designs are not published.
@@ -232,6 +232,27 @@ three seconds Podman forced that container to exit. The launcher removed it
 and preserved the test file on its host mount. The live container retained
 its original ID and running state. A real Fusion force quit and automatic
 cleanup after a new crash with surviving helpers remain unverified.
+
+### Identity Manager startup timing
+
+On two failed launches, Fusion requested a second Identity Manager 91 ms
+and 54 ms before the first reported ready. The duplicate exited and Fusion
+timed out after 15 seconds with `IDSDK_E_SERVER_PROCESS_NOT_READY`. Both the
+host and container reached Autodesk's sign-in and account sites over HTTPS.
+
+A temporary monitor started the installed manager when Fusion appeared.
+Fusion connected and reached a responsive Home window in 32 seconds.
+On a subsequent fresh Wine session, the desktop launcher staged the updated
+supervisor and process scanner. Identity Manager reported ready about
+20 seconds before Fusion connected. Sign-in completed with a single manager
+and Home passed the native window check 41 seconds after the launch request.
+Neither test required a firewall change or a sign-in reset.
+
+Fixtures cover delayed launcher preparation, an authentication or shutdown
+that begins during the check, existing managers and callbacks, changed
+deployments, and a second process briefly sharing Fusion's command line.
+The live checks used the saved session on one PC. Sign-in after a future
+update or session expiry remains unverified with this change.
 
 ### Supervised startup
 
