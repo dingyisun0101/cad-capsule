@@ -274,6 +274,21 @@ class LauncherTests(unittest.TestCase):
             launcher.up()
         self.assertEqual(order, [root, "run"])
 
+    def test_cdi_failure_is_reported_before_fusion_monitor_starts(self):
+        failure = subprocess.CalledProcessError(125, ["podman", "run"],
+            stderr='Error: setting up CDI devices: failed to stat CDI host device "/dev/dri/card1"')
+        with patch.object(launcher, "inspect", return_value=None), \
+                patch.object(launcher, "xauthority", return_value=self.root / "cookie"), \
+                patch.object(launcher, "refresh_private_cdi"), \
+                patch.object(launcher, "engine", side_effect=failure), \
+                patch.object(launcher, "supervise") as monitor, \
+                patch.object(launcher.shutil, "which", return_value=None), patch("builtins.print"):
+            with self.assertRaisesRegex(launcher.StartupError, "NVIDIA GPU"):
+                launcher.launch(())
+            monitor.assert_not_called()
+        events = (launcher.state_root() / "startup.log").read_text().splitlines()
+        self.assertEqual([line.split()[1] for line in events], ["requested", "gpu-setup-failed"])
+
     def test_transient_inspect_failure_recovers_stopped_container_before_creation(self):
         old, new = self.container(False), self.container(True, identifier="b" * 64)
         results = [subprocess.CompletedProcess([], 125), subprocess.CompletedProcess([], 0),

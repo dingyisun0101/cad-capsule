@@ -350,6 +350,9 @@ def create_session():
             # Podman failed to reserve the name; nothing mounted this directory.
             runtime.rmdir()
             return False
+        if error.stderr and any(term in error.stderr.lower() for term in (
+                "setting up cdi devices", "cdi host device", "nvidia.com/gpu", "nvidia-cdi-hook")):
+            raise StartupError("gpu-setup-failed") from None
         if error.stderr:
             print(error.stderr, end="", file=sys.stderr)
         raise
@@ -447,6 +450,7 @@ def execute(*arguments, interactive=False, detached=False):
 # Keep the desktop and diagnostic protocol independent of application text.
 # In particular, never persist a window title, log line or sign-in URL.
 STARTUP_MESSAGES = {
+    "gpu-setup-failed": "Podman could not attach the NVIDIA GPU. Check the driver and CDI device mapping before launching again.",
     "in-progress": "Fusion is already starting. Please wait.",
     "already-running": "Fusion is already running. Switch to its existing window.",
     "waiting-for-cleanup": "Waiting for the previous Wine session or another operation.",

@@ -3,17 +3,52 @@
 import fcntl
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import tomllib
 
 DRIVER_VERSION = Path("/sys/module/nvidia/version")
+DRM_LINKS = Path("/dev/dri/by-path")
+
+
+def _device_current(node):
+    """Check the host character device, including zero minors omitted by nvidia-ctk."""
+    path = Path(node["path"])
+    source = Path(node.get("hostPath") or path)
+    if not path.is_absolute() or not source.is_absolute():
+        return False
+    info = source.stat()
+    if not stat.S_ISCHR(info.st_mode):
+        return False
+    if "major" in node:
+        return (node["major"], node.get("minor", 0)) == (os.major(info.st_rdev), os.minor(info.st_rdev))
+    return "minor" not in node or node["minor"] == os.minor(info.st_rdev)
+
+
+def _drm_links_current(edit):
+    """Detect a card number reused by another GPU when host PCI links are available."""
+    for hook in edit.get("hooks", []):
+        args = hook.get("args", [])
+        if "create-symlinks" not in args:
+            continue
+        for arg in args:
+            target, _, link = arg.partition("::")
+            if not re.fullmatch(r"\.\./(?:card|renderD)\d+", target):
+                continue
+            name = Path(link)
+            if name.parent == Path("/dev/dri/by-path"):
+                host = DRM_LINKS / name.name
+                if host.is_symlink() and not host.samefile(DRM_LINKS / target):
+                    return False
+    return True
 
 
 def _current(path, driver):
-    """Check the loaded driver's EGL library and every declared host mount."""
+    """Validate both shared and per-GPU entries before reuse or publication."""
     import yaml  # Only the private toolkit installation needs PyYAML.
 
     if not path.exists():
@@ -26,10 +61,12 @@ def _current(path, driver):
             return False
         edits = [spec["containerEdits"], *(d["containerEdits"] for d in spec["devices"])]
         sources = [Path(m["hostPath"]) for edit in edits for m in edit.get("mounts", [])]
-    except (yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return (any(p.name == f"libEGL_nvidia.so.{driver}" for p in sources)
+                and all(p.is_absolute() and p.exists() for p in sources)
+                and all(_device_current(node) for edit in edits for node in edit.get("deviceNodes", []))
+                and all(_drm_links_current(edit) for edit in edits))
+    except (yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError, OSError):
         return False
-    return (any(p.name == f"libEGL_nvidia.so.{driver}" for p in sources)
-            and all(p.is_absolute() and p.exists() for p in sources))
 
 
 def _refresh(tooling, active):
@@ -48,7 +85,7 @@ def _refresh(tooling, active):
         subprocess.run([toolkit, "--quiet", "cdi", "generate", "--nvidia-cdi-hook-path",
                         hook, "--output", candidate], check=True, capture_output=True, timeout=30)
         if candidate.is_symlink() or not candidate.is_file() or not _current(candidate, driver):
-            raise ValueError("Generated mounts do not match the loaded NVIDIA driver.")
+            raise ValueError("Generated NVIDIA mounts or devices do not match the host.")
         devices = subprocess.run([toolkit, "--quiet", "cdi", "list", "--spec-dir", tmp],
                                  check=True, capture_output=True, timeout=10)
         if b"nvidia.com/gpu=all" not in devices.stdout.splitlines():

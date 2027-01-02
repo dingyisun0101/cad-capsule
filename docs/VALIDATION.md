@@ -266,8 +266,21 @@ DirectX 11 at 200% UI scale. The user confirmed launch.
 The [launcher refresh](TROUBLESHOOTING.md#nvidia-driver-updates) was then
 tested against an isolated copy of that stale file with the installed
 toolkit. It reproduced the working file exactly, backed up the stale one and
-left a second check unchanged. A future live driver update and reboot have
-yet to exercise automatic recovery.
+left a second check unchanged.
+
+On a later reboot the driver stayed at 580.196.11 and all 57 mount
+sources remained present. The GPU moved from `card1` to `card0`.
+Podman rejected the missing device on three launches before Wine started.
+The updated launcher backed up the old map and regenerated the device
+entries and links. All seven distinct device nodes matched the host.
+The normal desktop wrapper reached `ready` in 35 seconds at 200% scale.
+Fusion reached Home, its native window responded, and the container
+reported the RTX 4090. No design was opened for verification.
+
+Replaying the saved map in a temporary directory reproduced the repaired
+configuration byte for byte. The second check preserved the file and its
+backup. A fixture covers an occupied card number pointing at a different
+GPU. A subsequent reboot and that multi-GPU case remain untested on hardware.
 
 ## Public automated checks
 

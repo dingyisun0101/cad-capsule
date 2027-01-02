@@ -34,7 +34,9 @@ redistributing anything.
 
 - [NVIDIA Container Toolkit with CDI](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html).
   `nvidia-ctk cdi list` must list `nvidia.com/gpu=all`.
-  For a private Podman installation, see [automatic GPU path refresh](docs/TROUBLESHOOTING.md#nvidia-driver-updates).
+  For a private Podman installation, the launcher [checks GPU paths and device
+  assignments](docs/TROUBLESHOOTING.md#nvidia-driver-updates) before creating
+  a container, including after reboots and driver updates.
 - A desktop terminal with a local `DISPLAY` and working Xauthority cookie.
   Wayland uses the host's XWayland server; no `xhost +` is needed.
 - An authorized Autodesk account, an internet connection, and enough real free

@@ -56,6 +56,7 @@ window titles, command arguments and raw Fusion logs.
 
 | Last event | What to do |
 | --- | --- |
+| `gpu-setup-failed` | Podman could not attach the NVIDIA GPU before Wine started. Check [GPU devices and driver paths](#nvidia-driver-updates). |
 | `waiting-for-cleanup` | Allow up to 35 seconds for ongoing Wine work to finish. Only the [cleanup monitor](#automatic-wine-cleanup) can automatically end an idle Wine session. |
 | `busy` | Check for an installer, update, surviving helper or open shell. Run `./capsule wine-cleanup status`. If cleanup remains blocked, save work before restarting the container. |
 | `authenticating`, `initializing`, `finishing` | Allow sign-in and initialization to finish. The first window can be a splash screen. |
@@ -398,6 +399,14 @@ and [design intent example](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-A
 
 ## NVIDIA driver updates
 
+After a reboot Linux may assign the same GPU a different device path,
+even if the NVIDIA driver version stays the same. For example, a saved
+mapping for `/dev/dri/card1` can fail when the card moves to
+`/dev/dri/card0`. Podman then reports `failed to stat CDI host device`
+before Fusion starts. Check `nvidia-smi` and `ls -l /dev/dri/by-path`.
+The launcher can repair its private map on the next launch. Avoid
+renaming device files or creating substitute links under `/dev`.
+
 If startup fails after a reboot with `crun: cannot stat` and a versioned
 `libEGL_nvidia.so` path, Podman may still be requesting files from the previous
 driver. This happens before Wine starts. Compare the version in the missing
@@ -422,13 +431,18 @@ alone. This applies only when all of the following are true.
 - The launcher's Python has PyYAML (`python3-yaml` on Ubuntu). Put
   `nvidia-ctk` and `nvidia-cdi-hook` on the host launcher's `PATH`.
 
-Reserve this private file for generated output. If the loaded driver version
-or a mount path is stale, Cad Capsule generates a candidate outside the
-scanned directory. It verifies the EGL version, host mount paths and
-`nvidia.com/gpu=all` before replacing the file atomically. The previous file
-is kept at `tooling/nvidia-cdi.previous`. If refresh fails, Podman still
-tries the existing setup. Check the toolkit and driver installation if
-`gpu-check` continues to fail. Keep both files private.
+Reserve this private file for generated output. Cad Capsule checks the EGL
+version, host mount sources and device nodes in both shared and per-GPU
+entries. It verifies device numbers and checks the toolkit's card and
+render links against the host PCI links when available. This also catches
+a device number reused by another GPU.
+
+If a check fails, Cad Capsule generates a candidate outside the scanned
+directory. The candidate must pass the same checks and resolve
+`nvidia.com/gpu=all` before it replaces the file atomically. The previous
+file is kept at `tooling/nvidia-cdi.previous`. If refresh fails, Podman
+still tries the existing setup. Check the toolkit and driver installation
+if `gpu-check` continues to fail. Keep both files private.
 
 ## Startup fails or no launcher is found
 
